@@ -377,8 +377,105 @@ export async function getTraceTimeseries(hours = 24): Promise<TimeseriesPoint[]>
 
 // ─── Fine-tune jobs ───────────────────────────────────────────────────────────
 
-export async function getFineTuneJobs(): Promise<unknown[]> {
-  return apiFetch<unknown[]>("/fine-tune/jobs");
+export interface FineTuneJobOut {
+  id: number;
+  name: string;
+  base_model: string;
+  status: "pending" | "running" | "completed" | "failed" | "cancelled";
+  progress: number;
+  dataset_row_count: number | null;
+  output_model_name: string | null;
+  final_loss: number | null;
+  error_message: string | null;
+  config: {
+    lora_rank: number;
+    lora_alpha: number;
+    learning_rate: number;
+    epochs: number;
+    quantization: string;
+  };
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+}
+
+export async function getFineTuneJobs(): Promise<FineTuneJobOut[]> {
+  return apiFetch<FineTuneJobOut[]>("/fine-tune/jobs");
+}
+
+export async function getFineTuneJob(id: number): Promise<FineTuneJobOut> {
+  return apiFetch<FineTuneJobOut>(`/fine-tune/jobs/${id}`);
+}
+
+export async function createFineTuneJob(params: {
+  name: string;
+  baseModel: string;
+  loraRank: number;
+  loraAlpha: number;
+  learningRate: number;
+  epochs: number;
+  quantization: string;
+  datasetFile: File;
+}): Promise<{ id: number; status: string; message: string }> {
+  const token = getToken();
+  const form = new FormData();
+  form.append("name", params.name);
+  form.append("base_model", params.baseModel);
+  form.append("lora_rank", String(params.loraRank));
+  form.append("lora_alpha", String(params.loraAlpha));
+  form.append("learning_rate", String(params.learningRate));
+  form.append("epochs", String(params.epochs));
+  form.append("quantization", params.quantization);
+  form.append("dataset", params.datasetFile);
+
+  const res = await fetch(`${BASE}/fine-tune/jobs`, {
+    method: "POST",
+    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: form,
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new ApiError(res.status, body.detail ?? res.statusText);
+  }
+  return res.json();
+}
+
+export async function cancelFineTuneJob(id: number): Promise<void> {
+  return apiFetch(`/fine-tune/jobs/${id}`, { method: "DELETE" });
+}
+
+export async function deployFineTuneJob(id: number): Promise<{ model_name: string; message: string }> {
+  return apiFetch(`/fine-tune/jobs/${id}/deploy`, { method: "POST" });
+}
+
+export function streamJobLogs(
+  jobId: number,
+  onLine: (line: string) => void,
+  onDone: () => void,
+  signal?: AbortSignal
+): void {
+  const token = getToken();
+  fetch(`${BASE}/fine-tune/jobs/${jobId}/logs/stream`, {
+    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    signal,
+  }).then(async (res) => {
+    if (!res.body) { onDone(); return; }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const text = decoder.decode(value);
+      for (const line of text.split("\n")) {
+        if (line.startsWith("data: ")) {
+          const content = line.slice(6);
+          if (content.startsWith("[DONE")) { onDone(); return; }
+          if (content.trim()) onLine(content);
+        }
+      }
+    }
+    onDone();
+  }).catch(() => onDone());
 }
 
 // ─── Catalogue sync ───────────────────────────────────────────────────────────

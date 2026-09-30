@@ -29,7 +29,7 @@ A self-hosted experimentation platform for cloud and local LLMs. Compare models 
 - **Local Models (Ollama)** — pull, list, and delete local models; live pull progress streaming
 - **Observability** — trace every request with latency, token counts, cost; Langfuse integration; hourly charts
 - **Dashboard** — real-time stats: active providers, total models, sessions today, estimated spend
-- **Fine-tuning Studio** — phase 5 (coming)
+- **Fine-Tune Studio** — 5-step wizard: select base model → upload JSONL dataset → configure QLoRA hyperparameters → live training monitor (loss curve + log console) → GGUF export + Ollama deploy. Simulation mode runs the full UI flow without a GPU.
 
 ---
 
@@ -267,6 +267,52 @@ The **Observability** page shows:
 
 ---
 
+---
+
+## Fine-Tune Studio (Phase 5)
+
+The studio runs a full QLoRA pipeline via Celery workers.
+
+### How it works
+
+1. Upload a JSONL dataset (instruction/output pairs) — stored in MinIO
+2. Configure LoRA rank, alpha, learning rate, epochs, quantization
+3. Celery worker downloads the dataset, runs Unsloth training, exports to GGUF via llama.cpp, registers with Ollama
+4. Live training monitor streams logs and loss curve via SSE
+5. After training, the model is available in the **Local Models** page
+
+### GPU support
+
+With NVIDIA GPU (CUDA):
+- The worker runs real Unsloth QLoRA training
+- Install GPU extras in the worker container:
+  ```bash
+  pip install "unsloth[colab-new] @ git+https://github.com/unslothai/unsloth.git" trl datasets torch
+  ```
+- Install llama.cpp for GGUF conversion:
+  ```bash
+  git clone https://github.com/ggerganov/llama.cpp /opt/llama.cpp
+  cd /opt/llama.cpp && pip install -r requirements.txt
+  ```
+- Set `LLAMA_CPP_PATH=/opt/llama.cpp` in `.env`
+- Enable GPU in `docker-compose.yml` (uncomment the `deploy.resources` block under the `celery` and `ollama` services)
+
+Without GPU (CPU / development):
+- The worker automatically detects no CUDA and runs **simulation mode**
+- Simulated training steps, realistic log output, placeholder GGUF, and Ollama registration all still work
+- Useful for testing the full UI flow without hardware
+
+### Supported base models (QLoRA)
+
+| ID | HuggingFace model | VRAM |
+|---|---|---|
+| `llama3-8b` | `unsloth/Meta-Llama-3-8B-Instruct-bnb-4bit` | ~6 GB |
+| `mistral-7b` | `unsloth/mistral-7b-instruct-v0.3-bnb-4bit` | ~5 GB |
+| `phi3-mini` | `unsloth/Phi-3-mini-4k-instruct-bnb-4bit` | ~3 GB |
+| `gemma2-9b` | `unsloth/gemma-2-9b-bnb-4bit` | ~7 GB |
+
+---
+
 ## Phases
 
 | Phase | Status | Description |
@@ -275,5 +321,5 @@ The **Observability** page shows:
 | 2 | Complete | FastAPI backend, PostgreSQL, JWT auth, Docker Compose |
 | 3 | Complete | LiteLLM gateway, key validation, catalogue sync, Langfuse, Ollama proxy |
 | 4 | Complete | Session persistence, abort streaming, per-message ratings, real dashboard stats, timeseries charts |
-| 5 | Planned | Fine-tuning studio (Unsloth, GGUF export, Ollama deploy) |
+| 5 | Complete | Fine-Tune Studio: Celery worker, Unsloth QLoRA, GGUF export, Ollama deploy, simulation mode |
 | 6 | Planned | Prompt library, RAG pipelines, cost budgets, production hardening |

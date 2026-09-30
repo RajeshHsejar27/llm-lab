@@ -16,3 +16,9 @@ celery==5.4.0
 langfuse==2.55.0
 litellm==1.55.0
 python-dotenv==1.0.1
+boto3==1.35.0
+# GPU / training (install in worker container with: pip install unsloth trl datasets)
+# unsloth
+# trl
+# datasets
+# torch
