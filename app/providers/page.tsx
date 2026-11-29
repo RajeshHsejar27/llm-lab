@@ -16,6 +16,7 @@ import {
   Loader2,
   RotateCcw,
 } from "lucide-react";
+import { InfoTip } from "@/components/ui/Tooltip";
 import { PROVIDERS as MOCK_PROVIDERS } from "@/lib/mock-data";
 import {
   getProviders,
@@ -346,6 +347,84 @@ function ConfigureDrawer({
   );
 }
 
+const PROVIDER_HEALTH = [
+  { slug: "anthropic",  name: "Anthropic",  icon: "AN", uptime: 99.9, avgLatency: 1240, sparkline: [120,145,118,130,125,140,155,122,118,135,128,142,119,131,127,138,122,145,119,128] },
+  { slug: "openai",     name: "OpenAI",     icon: "OA", uptime: 99.4, avgLatency: 920,  sparkline: [90,105,138,112,95,88,102,91,87,94,108,160,145,118,92,88,95,104,91,87] },
+  { slug: "openrouter", name: "OpenRouter", icon: "OR", uptime: 98.1, avgLatency: 2100, sparkline: [180,210,195,280,190,185,220,380,290,215,195,185,210,195,185,190,280,220,185,190] },
+  { slug: "groq",       name: "Groq",       icon: "GR", uptime: 99.8, avgLatency: 380,  sparkline: [35,38,36,42,37,35,36,35,37,36,35,36,35,42,37,35,36,35,37,35] },
+  { slug: "ollama",     name: "Ollama",     icon: "OL", uptime: 95.2, avgLatency: 3800, sparkline: [320,450,580,310,720,1200,680,410,295,310,480,620,310,290,890,580,410,295,310,450] },
+];
+
+function Sparkline({ data, color = "rgba(255,255,255,0.5)" }: { data: number[]; color?: string }) {
+  const max = Math.max(...data);
+  const min = Math.min(...data);
+  const range = max - min || 1;
+  const w = 120, h = 28;
+  const points = data.map((v, i) =>
+    `${(i / (data.length - 1)) * w},${h - ((v - min) / range) * (h - 4) - 2}`
+  ).join(" ");
+  return (
+    <svg width={w} height={h} className="overflow-visible">
+      <polyline points={points} fill="none" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function ProviderHealthSection() {
+  return (
+    <div className="mt-8 glass rounded-2xl border border-[rgba(255,255,255,0.08)] animate-slide-up">
+      <div className="flex items-center justify-between px-5 py-4 border-b border-[rgba(255,255,255,0.06)]">
+        <div>
+          <div className="text-[13px] font-semibold text-white">Provider Health</div>
+          <div className="text-[10px] text-white/35 mt-0.5">Uptime and response latency — last 24 hours</div>
+        </div>
+        <div className="text-[10px] text-white/25 glass rounded-lg px-3 py-1.5 border border-[rgba(255,255,255,0.07)]">
+          Mock data · refreshes on backend connection
+        </div>
+      </div>
+      <table className="w-full">
+        <thead>
+          <tr className="border-b border-[rgba(255,255,255,0.04)]">
+            {["Provider", "Uptime", "Avg Latency", "24h Trend"].map((h) => (
+              <th key={h} className="px-5 py-3 text-left text-[10px] font-semibold text-white/25 tracking-widest uppercase">{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {PROVIDER_HEALTH.map((p) => {
+            const uptimeColor = p.uptime >= 99.5 ? "text-emerald-400" : p.uptime >= 98 ? "text-yellow-400" : "text-red-400";
+            const latencyColor = p.avgLatency <= 500 ? "text-emerald-400" : p.avgLatency <= 2000 ? "text-yellow-400" : "text-red-400";
+            const dotColor = p.uptime >= 99.5 ? "bg-emerald-400" : p.uptime >= 98 ? "bg-yellow-400" : "bg-red-400";
+            const sparkColor = p.uptime >= 99.5 ? "rgba(52,211,153,0.7)" : p.uptime >= 98 ? "rgba(251,191,36,0.7)" : "rgba(248,113,113,0.7)";
+            return (
+              <tr key={p.slug} className="border-b border-[rgba(255,255,255,0.04)] last:border-0 hover:bg-[rgba(255,255,255,0.02)] transition-colors">
+                <td className="px-5 py-4">
+                  <div className="flex items-center gap-3">
+                    <div className={`w-2 h-2 rounded-full shrink-0 ${dotColor}`} />
+                    <span className="glass rounded-md px-1.5 py-0.5 text-[9px] font-bold text-white/50 border border-[rgba(255,255,255,0.08)] tracking-widest">{p.icon}</span>
+                    <span className="text-[12px] font-semibold text-white/80">{p.name}</span>
+                  </div>
+                </td>
+                <td className="px-5 py-4">
+                  <span className={`text-[13px] font-bold font-mono ${uptimeColor}`}>{p.uptime}%</span>
+                </td>
+                <td className="px-5 py-4">
+                  <span className={`text-[12px] font-mono font-semibold ${latencyColor}`}>
+                    {p.avgLatency >= 1000 ? `${(p.avgLatency / 1000).toFixed(1)}s` : `${p.avgLatency}ms`}
+                  </span>
+                </td>
+                <td className="px-5 py-4">
+                  <Sparkline data={p.sparkline} color={sparkColor} />
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function ProvidersPage() {
   const [providers, setProviders] = useState<ProviderVM[]>([]);
   const [useLive, setUseLive] = useState(false);
@@ -378,7 +457,10 @@ export default function ProvidersPage() {
     <div className="p-8 animate-fade-in">
       <div className="mb-8 flex items-start justify-between">
         <div>
-          <h1 className="text-[24px] font-bold tracking-tight text-white mb-1.5">Providers</h1>
+          <div className="flex items-center gap-2 mb-1.5">
+            <h1 className="text-[24px] font-bold tracking-tight text-white">Providers</h1>
+            <InfoTip tip="Providers are API services that host LLM models. Configure your API keys here to access their models in the Playground and Catalogue." />
+          </div>
           <p className="text-[13px] text-white/45 font-medium">
             Manage API keys and connections for cloud and local LLM providers
           </p>
@@ -403,10 +485,13 @@ export default function ProvidersPage() {
               {syncing ? "Syncing..." : "Sync Catalogue"}
             </button>
           )}
+          {useLive && (
+            <InfoTip tip="Sync Catalogue fetches the latest model list from each connected provider and updates the Model Catalogue with new or removed models." />
+          )}
         </div>
       </div>
 
-      <div className="grid grid-cols-4 gap-4 mb-8">
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-8">
         {[
           { label: "Connected", value: String(connected), color: "text-white/80" },
           { label: "Warning", value: String(warning), color: "text-yellow-300/70" },
@@ -425,12 +510,14 @@ export default function ProvidersPage() {
           <Loader2 size={24} className="animate-spin text-white/30" />
         </div>
       ) : (
-        <div className="grid grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
           {providers.map((p) => (
             <ProviderCard key={p.id} p={p} onConfigure={setConfiguring} />
           ))}
         </div>
       )}
+
+      {!loading && <ProviderHealthSection />}
 
       {configuring && (
         <ConfigureDrawer
