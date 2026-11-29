@@ -72,43 +72,56 @@ export function StarDustCursor() {
       c.closePath();
     };
 
+    const isLight = () =>
+      document.documentElement.getAttribute("data-theme") === "light";
+
     const drawCursor = (
       c: CanvasRenderingContext2D,
       x: number,
-      y: number
+      y: number,
+      light: boolean
     ) => {
-      // Outer ring
+      const ring  = light ? "rgba(0,0,0,0.25)"  : "rgba(255,255,255,0.35)";
+      const dot   = light ? "rgba(0,0,0,0.90)"  : "rgba(255,255,255,0.95)";
+      const glow  = light ? "rgba(0,0,0,0.5)"   : "rgba(255,255,255,0.8)";
+
       c.beginPath();
       c.arc(x, y, 10, 0, Math.PI * 2);
-      c.strokeStyle = "rgba(255,255,255,0.35)";
+      c.strokeStyle = ring;
       c.lineWidth = 1;
       c.stroke();
 
-      // Inner dot
       c.beginPath();
       c.arc(x, y, 2.5, 0, Math.PI * 2);
-      c.fillStyle = "rgba(255,255,255,0.95)";
-      c.shadowColor = "rgba(255,255,255,0.8)";
+      c.fillStyle = dot;
+      c.shadowColor = glow;
       c.shadowBlur = 8;
       c.fill();
       c.shadowBlur = 0;
     };
 
     const animate = () => {
+      const light = isLight();
+
+      // Switch canvas blend mode to match theme
+      canvas.style.mixBlendMode = light ? "multiply" : "screen";
+
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      // Draw cursor
-      drawCursor(ctx, mouseRef.current.x, mouseRef.current.y);
+      drawCursor(ctx, mouseRef.current.x, mouseRef.current.y, light);
 
-      // Filter dead particles
       particlesRef.current = particlesRef.current.filter((p) => p.alpha > 0);
 
-      // Draw & update particles
+      const particleColor = light
+        ? (a: number) => `rgba(0,0,0,${a})`
+        : (a: number) => `rgba(255,255,255,${a})`;
+      const particleGlow = light ? "rgba(0,0,0,0.6)" : "rgba(255,255,255,0.9)";
+
       for (const p of particlesRef.current) {
         ctx.save();
         ctx.globalAlpha = p.alpha;
-        ctx.fillStyle = `rgba(255,255,255,${p.alpha})`;
-        ctx.shadowColor = "rgba(255,255,255,0.9)";
+        ctx.fillStyle = particleColor(p.alpha);
+        ctx.shadowColor = particleGlow;
         ctx.shadowBlur = 4 + p.size * 2;
 
         if (p.isStar) {
