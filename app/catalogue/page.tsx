@@ -11,6 +11,7 @@ import {
   Wrench,
   ArrowRight,
 } from "lucide-react";
+import { InfoTip } from "@/components/ui/Tooltip";
 import { MODELS as MOCK_MODELS, PROVIDERS } from "@/lib/mock-data";
 import { getModels, type ModelOut } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
@@ -96,10 +97,11 @@ function ModelCard({
       {/* Stats row */}
       <div className="grid grid-cols-3 gap-2">
         {[
-          { label: "Context", value: formatCtx(m.contextLength) },
+          { label: "Context", value: formatCtx(m.contextLength), tip: "Maximum tokens the model can process in a single request (input + output combined)." },
           {
             label: "Cost/1K in",
             value: m.costIn === 0 ? "Free" : `$${m.costIn.toFixed(3)}`,
+            tip: "Price in USD per 1,000 input tokens sent to the model.",
           },
           { label: "MMLU", value: `${m.mmlu}%` },
         ].map((stat) => (
@@ -110,8 +112,9 @@ function ModelCard({
             <div className="text-[12px] font-bold text-white/80">
               {stat.value}
             </div>
-            <div className="text-[9px] text-white/30 font-medium tracking-wide mt-0.5">
+            <div className="flex items-center justify-center gap-1 text-[9px] text-white/30 font-medium tracking-wide mt-0.5">
               {stat.label}
+              {"tip" in stat && stat.tip && <InfoTip tip={stat.tip} />}
             </div>
           </div>
         ))}
@@ -171,7 +174,7 @@ function ModelDetail({
         className="absolute inset-0 bg-black/60 backdrop-blur-sm"
         onClick={onClose}
       />
-      <div className="relative w-[440px] h-full glass-heavy border-l border-[rgba(255,255,255,0.1)] animate-slide-in-right flex flex-col">
+      <div className="relative w-full md:w-[440px] h-full glass-heavy border-l border-[rgba(255,255,255,0.1)] animate-slide-in-right flex flex-col">
         <div className="flex items-center justify-between px-6 py-5 border-b border-[rgba(255,255,255,0.07)]">
           <div>
             <div className="flex items-center gap-2 mb-1">
@@ -311,9 +314,10 @@ export default function CataloguePage() {
   }, [models, search, selectedProvider, showFree]);
 
   return (
-    <div className="flex h-[calc(100vh-56px)] animate-fade-in">
+    <div className="flex flex-col md:flex-row h-[calc(100vh-56px)] animate-fade-in">
       {/* Left filter panel */}
-      <aside className="w-56 shrink-0 border-r border-[rgba(255,255,255,0.06)] px-4 py-6 space-y-6 overflow-y-auto">
+      <aside className="w-full md:w-56 shrink-0 border-b md:border-b-0 md:border-r border-[rgba(255,255,255,0.06)] px-4 py-4 md:py-6 space-y-4 md:space-y-6 overflow-x-auto md:overflow-y-auto flex-shrink-0">
+        <div className="flex md:flex-col gap-2 md:gap-0 md:space-y-6">
         <div>
           <div className="text-[10px] font-semibold text-white/30 uppercase tracking-widest mb-3">
             Provider
@@ -391,6 +395,7 @@ export default function CataloguePage() {
             Free / Local only
           </button>
         </div>
+        </div>
       </aside>
 
       {/* Main */}
@@ -421,7 +426,7 @@ export default function CataloguePage() {
 
         {/* Grid */}
         <div className="flex-1 overflow-y-auto p-6">
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
             {filtered.map((m) => (
               <ModelCard key={m.id} m={m} onClick={() => setSelected(m)} />
             ))}
