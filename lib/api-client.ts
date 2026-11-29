@@ -501,3 +501,27 @@ export async function listOllamaModels(): Promise<{ models: OllamaModel[] }> {
 export async function deleteOllamaModel(name: string): Promise<void> {
   return apiFetch(`/ollama/models/${encodeURIComponent(name)}`, { method: "DELETE" });
 }
+
+// ─── Prompts ──────────────────────────────────────────────────────────────────
+
+export interface PromptOut { id: number; title: string; category: string; body: string; tags: string[]; created_at: string; }
+export async function getPrompts(): Promise<PromptOut[]> { return apiFetch<PromptOut[]>("/prompts"); }
+export async function createPrompt(data: { title: string; category: string; body: string; tags?: string[] }): Promise<PromptOut> { return apiFetch<PromptOut>("/prompts", { method: "POST", body: JSON.stringify(data) }); }
+export async function updatePrompt(id: number, data: Partial<{ title: string; category: string; body: string; tags: string[] }>): Promise<PromptOut> { return apiFetch<PromptOut>(`/prompts/${id}`, { method: "PATCH", body: JSON.stringify(data) }); }
+export async function deletePrompt(id: number): Promise<void> { return apiFetch(`/prompts/${id}`, { method: "DELETE" }); }
+
+// ─── RAG ──────────────────────────────────────────────────────────────────────
+
+export interface KnowledgeBaseOut { id: number; name: string; description: string | null; embedding_model: string; document_count: number; created_at: string; }
+export interface DocumentOut { id: number; filename: string; size_bytes: number; status: string; chunk_count: number | null; error_message: string | null; created_at: string; }
+export async function getKnowledgeBases(): Promise<KnowledgeBaseOut[]> { return apiFetch<KnowledgeBaseOut[]>("/rag/knowledge-bases"); }
+export async function createKnowledgeBase(data: { name: string; description?: string; embedding_model: string }): Promise<KnowledgeBaseOut> { return apiFetch<KnowledgeBaseOut>("/rag/knowledge-bases", { method: "POST", body: JSON.stringify(data) }); }
+export async function deleteKnowledgeBase(id: number): Promise<void> { return apiFetch(`/rag/knowledge-bases/${id}`, { method: "DELETE" }); }
+export async function uploadDocument(kbId: number, file: File): Promise<DocumentOut> {
+  const token = getToken();
+  const form = new FormData(); form.append("file", file);
+  const res = await fetch(`${BASE}/rag/knowledge-bases/${kbId}/documents`, { method: "POST", headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: form });
+  if (!res.ok) { const b = await res.json().catch(() => ({})); throw new ApiError(res.status, b.detail ?? res.statusText); }
+  return res.json();
+}
+export async function deleteDocument(kbId: number, docId: number): Promise<void> { return apiFetch(`/rag/knowledge-bases/${kbId}/documents/${docId}`, { method: "DELETE" }); }
