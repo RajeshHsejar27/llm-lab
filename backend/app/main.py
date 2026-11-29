@@ -3,7 +3,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from .core.config import get_settings
 from .core.database import engine, Base, AsyncSessionLocal
-from .api import auth, providers, models, sessions, chat, traces, fine_tune, catalogue, ollama, dashboard
+from .api import auth, providers, models, sessions, chat, traces, fine_tune, catalogue, ollama, dashboard, prompts, rag
 from .services.seed import seed_providers_and_models
 
 settings = get_settings()
@@ -48,6 +48,8 @@ app.include_router(fine_tune.router, prefix=PREFIX)
 app.include_router(catalogue.router, prefix=PREFIX)
 app.include_router(ollama.router, prefix=PREFIX)
 app.include_router(dashboard.router, prefix=PREFIX)
+app.include_router(prompts.router, prefix=PREFIX)
+app.include_router(rag.router, prefix=PREFIX)
 
 
 @app.get("/health")
