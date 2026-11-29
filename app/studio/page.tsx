@@ -20,6 +20,7 @@ import {
   ExternalLink,
   RefreshCw,
 } from "lucide-react";
+import { InfoTip } from "@/components/ui/Tooltip";
 import {
   BASE_MODELS_FOR_TRAINING,
   FINE_TUNE_JOBS,
@@ -253,12 +254,15 @@ function Step3({
         <div className="glass rounded-2xl p-5 border border-[rgba(255,255,255,0.08)] space-y-4">
           <div className="text-[11px] font-semibold text-white/40 uppercase tracking-widest mb-1">LoRA Adapters</div>
           {[
-            { label: "Rank (r)", key: "loraRank" as const, min: 4, max: 64, step: 4, hint: "Higher = more expressive but slower" },
-            { label: "Alpha", key: "loraAlpha" as const, min: 8, max: 128, step: 8, hint: "Scaling factor — usually 2× rank" },
+            { label: "Rank (r)", key: "loraRank" as const, min: 4, max: 64, step: 4, hint: "Higher = more expressive but slower", tip: "LoRA rank controls the size of the adapter matrices. Higher rank = more parameters = better fit for complex tasks, but uses more VRAM and trains slower." },
+            { label: "Alpha", key: "loraAlpha" as const, min: 8, max: 128, step: 8, hint: "Scaling factor — usually 2× rank", tip: "Alpha scales the LoRA updates. It's commonly set to 2× the rank. A higher alpha relative to rank amplifies the adapter's influence on the base model." },
           ].map((s) => (
             <div key={s.key}>
               <div className="flex justify-between text-[11px] mb-2">
-                <span className="text-white/60 font-medium">{s.label}</span>
+                <span className="flex items-center gap-1 text-white/60 font-medium">
+                  {s.label}
+                  {"tip" in s && s.tip && <InfoTip tip={s.tip} />}
+                </span>
                 <span className="text-white/80 font-mono font-bold">{config[s.key]}</span>
               </div>
               <input
