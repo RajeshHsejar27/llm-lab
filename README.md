@@ -1,325 +1,339 @@
 # LLM Lab
 
-A self-hosted experimentation platform for cloud and local LLMs. Compare models side-by-side in a multi-panel playground, manage provider API keys, browse model catalogues, trace usage and cost, and run local models via Ollama — all from a glassmorphic web UI.
+> A unified platform for experimenting with, comparing, and deploying large language models — cloud or local, one interface.
+
+## Overview
+
+LLM Lab is a full-stack web application that gives AI engineers and researchers a single control plane for every LLM workflow: running side-by-side model comparisons, managing prompt libraries, building RAG pipelines, fine-tuning open-source models, and monitoring costs and latency in real time.
+
+The frontend is built with Next.js 16 and a glassmorphic dark/light UI (Montserrat, Tailwind CSS, backdrop blur surfaces). Every page ships with realistic mock data so the entire app works offline — no backend or API keys required to explore. When the FastAPI backend is running, all pages seamlessly switch to live data via a typed API client with automatic mock fallback.
+
+The backend is a FastAPI 3.12 service backed by PostgreSQL, with LiteLLM as the unified gateway to 100+ models across Anthropic, OpenAI, OpenRouter, Gemini, Groq, and Ollama. Fine-tune jobs run via Celery workers, datasets and model artifacts are stored in MinIO, and traces flow to a self-hosted Langfuse instance.
+
+---
+
+## Features
+
+### Playground
+- **Multi-panel comparison** — run up to 4 models side-by-side in a single session
+- **Real-time streaming** — SSE token streaming with a stop-generation button
+- **Per-panel controls** — system prompt (collapsible), temperature, top-P, max tokens
+- **Session management** — name sessions, view history sidebar, restore past sessions
+- **Session notes** — scratchpad sidebar for observations during a run
+- **Model comparison report** — slide-up modal with latency / tokens / cost / quality rating comparison after responses complete; identifies best-performing panel per metric; export as JSON or Markdown
+- **Prompt injection** — "Browse Prompts" panel in the top bar lets you search and insert from the Prompt Library without leaving the session
+- **Export** — download the full session as a formatted Markdown file
+
+### Model Catalogue
+- Browse 200+ models across all configured providers
+- Filter by provider, modality (text / vision / audio), and tags: `featured`, `free`, `new`, `open-source`, `fast`, `local`, `vision`, `tools`, `reasoning`
+- See context length, input/output pricing per 1K tokens, MMLU benchmark score
+- Streaming support and function-calling flags per model
+
+### Providers
+- Connect API keys for Anthropic, OpenAI, OpenRouter, Gemini, Groq, and Ollama
+- Real-time key validation with status indicator: connected / warning / disconnected
+- Per-provider model count
+- Revoke or rotate keys; one-click model catalogue sync
+
+### Observability
+- Live trace table: timestamp, model, prompt preview, latency (ms), token count, cost, quality rating
+- **Response Latency chart** — p50 latency over time per provider (line chart)
+- **Cost Breakdown chart** — spend distribution by provider (donut chart)
+- **Token Usage chart** — input vs output tokens per model (bar chart)
+- Summary tiles: total requests, average latency, total tokens, total cost
+- Optional Langfuse integration — click any trace to open the full span in Langfuse
+- Thumbs-up/down ratings on playground responses feed into trace quality scores
+
+### RAG Knowledge Base
+- Create and manage multiple named knowledge bases
+- Document upload modal with drag-and-drop (PDF, TXT, MD, DOCX — up to 50 MB)
+- Configurable **chunk size** (256–2048 tokens) and **overlap** (0–256 tokens)
+- Embedding model selection: `text-embedding-3-small`, `text-embedding-3-large`, `nomic-embed-text` (local)
+- Simulated 3-stage pipeline with progress bar: Upload → Chunk → Embed
+- Document list with file type badge, chunk count, indexing status (indexed / processing / error), and delete
+
+### Prompt Library
+- Save and organise reusable prompts with categories (Engineering, Education, Marketing, Productivity, …)
+- Full-text search and category filter
+- Prompt detail modal with copy-to-clipboard
+- **"Use in Playground"** — saves prompt to `sessionStorage` and navigates directly to Playground with the prompt pre-loaded
+
+### Fine-Tuning Studio
+- 5-step wizard: Base Model → Dataset → Configuration → Training → Deploy
+- Supported base models: Llama 3 8B/70B, Mistral 7B, Gemma 2B/7B, Phi-3 Mini
+- Dataset upload (JSONL) or pick from saved datasets
+- Hyperparameter controls: learning rate, epochs, batch size, LoRA rank/alpha, gradient checkpointing
+- Live training loss chart updates during job run
+- Cancel in-flight jobs; one-click deploy finished checkpoints to local Ollama
+- Job history table with status, duration, and final eval loss
+
+### Local Models (Ollama)
+- Pull any model from the Ollama registry with real-time download progress streaming
+- Start / stop model servers
+- View parameter count and estimated VRAM usage per model
+- Search and filter by name
+
+### Settings
+
+| Section | What you can configure |
+|---------|----------------------|
+| **Profile** | Display name, email, organisation |
+| **Appearance** | Dark / Light theme · 7 accent colours · Glass intensity (Subtle / Default / Heavy) · Text size (S / M / L) — all persist to `localStorage` |
+| **Playground** | Default provider, default temperature, streaming toggle, auto-save sessions, sync settings across panels |
+| **Observability** | Enable/disable Langfuse tracing · Public key · Host URL · Trace detail level (full / minimal / none) |
+| **Cost Budgets** | Daily and monthly spend limits with live progress bars; 80% threshold warning alert |
+| **Notifications** | Email alerts toggle + address · Per-event toggles: budget threshold, budget exceeded, provider error, new model, fine-tune complete · Webhook URL + test button |
+| **Security** | Active sessions list with per-session revoke · Session timeout (15 min / 1 hr / 8 hrs / Never) · API key rotation policy · Danger zone (delete sessions / account) |
+| **Storage** | Data usage breakdown by category (sessions, datasets, models, traces) · Export all data as JSON |
+
+### Navigation & Power Features
+- **Command Palette** (`Ctrl+K` / `Cmd+K`) — fuzzy-search across all 12 pages and actions; arrow-key navigation; `Enter` to go; `Escape` to close
+- **Sidebar ⌘K chip** — quick-search shortcut at the bottom of the nav, also opens the palette
+- **Toast notifications** — in-app slide-in toasts (success / error / info) auto-dismiss after 3 s
+- **Star-dust cursor** — canvas-based particle trail; switches to dark particles in light theme
+- **Light / dark theme** — persistent across navigation; all glassmorphic surfaces and Tailwind utility classes adapt
 
 ---
 
 ## Tech Stack
 
 | Layer | Technology |
-|---|---|
-| Frontend | Next.js 16 (App Router), TypeScript, Tailwind CSS, Recharts, lucide-react |
-| Backend | FastAPI (Python 3.12), SQLAlchemy 2.0 async, asyncpg |
+|-------|-----------|
+| Frontend | Next.js 16 (App Router), TypeScript, Tailwind CSS |
+| UI | Glassmorphic design system, Montserrat font, Recharts, lucide-react |
+| Backend | FastAPI 3.12, SQLAlchemy 2.0 async (asyncpg) |
 | Database | PostgreSQL 16 |
-| LLM Gateway | LiteLLM (100+ providers) |
-| Auth | JWT (python-jose), bcrypt (passlib), Fernet encryption |
+| Cache / Queue | Redis 7 + Celery workers |
+| LLM Gateway | LiteLLM (100+ models, unified SSE streaming) |
+| Auth | JWT (python-jose), bcrypt (passlib), Fernet for API key encryption |
 | Observability | Langfuse (self-hosted, optional) |
 | Local Models | Ollama |
-| Queue | Celery + Redis |
-| Object Storage | MinIO |
-| Containers | Docker Compose |
+| Object Storage | MinIO (datasets, GGUF checkpoints) |
+| Infra | Docker Compose — 8 services |
 
 ---
 
-## Features
+## Getting Started
 
-- **Multi-panel Playground** — compare up to 4 models simultaneously with live SSE streaming, abort mid-stream, per-message thumbs ratings, and session history
-- **Provider Management** — configure API keys for OpenAI, Anthropic, OpenRouter, Groq, Gemini, Ollama; key validation and encryption at rest
-- **Model Catalogue** — sync and browse all available models with context length, cost, and capability filters
-- **Local Models (Ollama)** — pull, list, and delete local models; live pull progress streaming
-- **Observability** — trace every request with latency, token counts, cost; Langfuse integration; hourly charts
-- **Dashboard** — real-time stats: active providers, total models, sessions today, estimated spend
-- **Fine-Tune Studio** — 5-step wizard: select base model → upload JSONL dataset → configure QLoRA hyperparameters → live training monitor (loss curve + log console) → GGUF export + Ollama deploy. Simulation mode runs the full UI flow without a GPU.
+### Prerequisites
 
----
+- **Node.js 18+** and npm
+- **Python 3.12+** (backend only)
+- **Docker & Docker Compose** (full-stack mode only)
 
-## Directory Structure
+### Frontend only — mock mode (no backend needed)
 
-```
-llm-lab/
-├── app/                    # Next.js App Router pages
-│   ├── page.tsx            # Dashboard
-│   ├── playground/         # Multi-panel chat playground
-│   ├── providers/          # API key management
-│   ├── catalogue/          # Model catalogue browser
-│   ├── observability/      # Traces, latency, cost charts
-│   ├── models/local/       # Ollama local model manager
-│   └── studio/             # Fine-tuning studio (Phase 5)
-├── components/
-│   ├── auth/               # AuthModal (login / register)
-│   └── layout/             # TopBar, Sidebar
-├── lib/
-│   ├── api-client.ts       # Typed frontend API client
-│   ├── auth-context.tsx    # React auth context
-│   ├── mock-data.ts        # Offline mock data
-│   └── utils.ts            # cn() helper
-├── backend/
-│   └── app/
-│       ├── api/            # FastAPI routers (auth, chat, providers, models, sessions, traces, dashboard, catalogue, ollama)
-│       ├── core/           # Config, database, deps, security
-│       ├── models/         # SQLAlchemy ORM models
-│       ├── schemas/        # Pydantic request/response schemas
-│       └── services/       # litellm_gateway, langfuse_tracer, catalogue_sync, seed
-├── docker-compose.yml
-├── .env.example
-└── README.md
-```
-
----
-
-## Prerequisites
-
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (includes Docker Compose)
-- OR for manual setup:
-  - [Node.js 22+](https://nodejs.org/)
-  - [Python 3.12+](https://python.org/)
-  - [PostgreSQL 16](https://postgresql.org/)
-  - [Redis](https://redis.io/)
-  - [Ollama](https://ollama.ai/) (optional, for local models)
-
----
-
-## Setup — Docker Compose (recommended)
-
-### 1. Clone the repository
+Every page works with built-in mock data when the API is unreachable.
 
 ```bash
 git clone https://github.com/RajeshHsejar27/llm-lab.git
 cd llm-lab
-```
-
-### 2. Configure environment variables
-
-```bash
-cp .env.example .env
-```
-
-Open `.env` and fill in:
-
-```env
-# Database
-DATABASE_URL=postgresql+asyncpg://llmlab:llmlab@db:5432/llmlab
-
-# Security
-SECRET_KEY=change-me-to-a-long-random-string
-FERNET_KEY=run-python-c-"from-cryptography.fernet-import-Fernet;print(Fernet.generate_key().decode())"
-
-# Redis
-REDIS_URL=redis://redis:6379/0
-
-# MinIO
-MINIO_ROOT_USER=minioadmin
-MINIO_ROOT_PASSWORD=minioadmin
-
-# Optional — Langfuse (self-hosted observability)
-LANGFUSE_HOST=http://langfuse-server:3000
-LANGFUSE_PUBLIC_KEY=
-LANGFUSE_SECRET_KEY=
-
-# Optional — provider API keys for seeding (can also be added via UI)
-# OPENAI_API_KEY=sk-...
-# ANTHROPIC_API_KEY=sk-ant-...
-```
-
-Generate a Fernet key:
-
-```bash
-python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-```
-
-### 3. Start all services
-
-```bash
-docker compose up -d
-```
-
-Services started:
-| Service | URL |
-|---|---|
-| Frontend (Next.js) | http://localhost:3000 |
-| Backend (FastAPI) | http://localhost:8000 |
-| API docs (Swagger) | http://localhost:8000/docs |
-| Langfuse | http://localhost:3001 |
-| MinIO console | http://localhost:9001 |
-
-### 4. Open the app
-
-Navigate to **http://localhost:3000**, create an account, and start experimenting.
-
----
-
-## Setup — Manual (no Docker)
-
-### 1. Clone
-
-```bash
-git clone https://github.com/RajeshHsejar27/llm-lab.git
-cd llm-lab
-```
-
-### 2. PostgreSQL
-
-Create a database and user:
-
-```sql
-CREATE USER llmlab WITH PASSWORD 'llmlab';
-CREATE DATABASE llmlab OWNER llmlab;
-```
-
-### 3. Backend
-
-```bash
-cd backend
-python3 -m venv .venv
-# Windows:
-.venv\Scripts\activate
-# macOS/Linux:
-source .venv/bin/activate
-
-pip install -r requirements.txt
-
-# Copy and edit .env
-cp ../.env.example .env
-# Set DATABASE_URL=postgresql+asyncpg://llmlab:llmlab@localhost:5432/llmlab
-# Set SECRET_KEY and FERNET_KEY
-
-uvicorn app.main:app --reload --port 8000
-```
-
-The backend auto-creates tables and seeds provider data on first start.
-
-### 4. Frontend
-
-```bash
-# In the project root
 npm install
 npm run dev
 ```
 
-Frontend runs at **http://localhost:3000**. Set `NEXT_PUBLIC_API_URL=http://localhost:8000/api` in `.env.local` if the backend is on a different host.
+Open [http://localhost:3000](http://localhost:3000). No `.env` file, no API keys, no Docker.
 
-### 5. Ollama (optional — local models)
-
-Install from https://ollama.ai/download, then:
+### Full stack with Docker Compose
 
 ```bash
-ollama serve
+cp .env.example .env        # fill in API keys (see Environment Variables below)
+docker compose up -d
 ```
 
-Ollama listens on `http://localhost:11434`. The backend proxies it at `/api/ollama/*`.
+| Service | URL |
+|---------|-----|
+| Frontend | http://localhost:3000 |
+| Backend API | http://localhost:8000 |
+| API docs (Swagger) | http://localhost:8000/docs |
+| Langfuse | http://localhost:3100 |
+| MinIO console | http://localhost:9001 |
+
+### Backend only (development)
+
+```bash
+cd backend
+pip install -r requirements.txt
+uvicorn app.main:app --reload --port 8000
+```
+
+Requires PostgreSQL and Redis running locally (or point `DATABASE_URL` / `REDIS_URL` at Docker containers).
 
 ---
 
-## Adding Provider API Keys
+## Environment Variables
 
-1. Go to **Providers** in the sidebar
-2. Click **Configure** on any provider
-3. Paste your API key and click **Save & Validate**
-4. After validation, click **Sync Catalogue** to pull available models
-
-Supported providers: OpenAI, Anthropic, OpenRouter, Groq, Gemini, Ollama
-
----
-
-## Running in the Playground
-
-1. Go to **Playground**
-2. Select a model in each panel (click the model name badge)
-3. Type a prompt and press **Enter** (or click Send)
-4. Responses stream in real time across all panels
-5. Click the **Stop** button (■) to abort mid-stream
-6. Rate responses with 👍/👎 — ratings are saved and linked to Langfuse traces
-7. Click **History** (🕐) to reload past sessions
-
----
-
-## Observability
-
-The **Observability** page shows:
-- Total requests, average latency, total tokens, total cost
-- Hourly latency and token charts (real data when backend connected)
-- Per-trace table with Langfuse deeplinks (if Langfuse is configured)
-
----
-
-## Environment Variables Reference
+Copy `.env.example` to `.env` and fill in the values you need.
 
 | Variable | Required | Description |
-|---|---|---|
-| `DATABASE_URL` | Yes | asyncpg connection string |
-| `SECRET_KEY` | Yes | JWT signing secret (min 32 chars) |
-| `FERNET_KEY` | Yes | API key encryption key |
-| `REDIS_URL` | No | Celery broker (defaults to redis://localhost:6379/0) |
-| `LANGFUSE_HOST` | No | Langfuse server URL |
-| `LANGFUSE_PUBLIC_KEY` | No | Langfuse public key |
-| `LANGFUSE_SECRET_KEY` | No | Langfuse secret key |
-| `OLLAMA_BASE_URL` | No | Ollama URL (defaults to http://localhost:11434) |
-| `NEXT_PUBLIC_API_URL` | No | Backend API URL seen by browser (defaults to http://localhost:8000/api) |
+|----------|----------|-------------|
+| `NEXT_PUBLIC_API_URL` | Frontend | Backend URL, e.g. `http://localhost:8000/api` |
+| `DATABASE_URL` | Backend | asyncpg URL, e.g. `postgresql+asyncpg://llmlab:llmlab@localhost:5432/llmlab` |
+| `DATABASE_URL_SYNC` | Backend | psycopg2 URL for Alembic migrations |
+| `REDIS_URL` | Backend | e.g. `redis://localhost:6379/0` |
+| `SECRET_KEY` | Backend | JWT signing secret (generate with `openssl rand -hex 32`) |
+| `LITELLM_MASTER_KEY` | Backend | LiteLLM proxy master key |
+| `ANTHROPIC_API_KEY` | Optional | Anthropic provider |
+| `OPENAI_API_KEY` | Optional | OpenAI provider |
+| `OPENROUTER_API_KEY` | Optional | OpenRouter provider |
+| `GEMINI_API_KEY` | Optional | Google Gemini provider |
+| `GROQ_API_KEY` | Optional | Groq provider |
+| `LANGFUSE_PUBLIC_KEY` | Optional | Langfuse tracing |
+| `LANGFUSE_SECRET_KEY` | Optional | Langfuse tracing |
+| `LANGFUSE_HOST` | Optional | e.g. `http://localhost:3100` |
+| `MINIO_ROOT_USER` | Optional | MinIO object storage (default: `minioadmin`) |
+| `MINIO_ROOT_PASSWORD` | Optional | MinIO object storage (default: `minioadmin`) |
+
+Provider API keys can also be added at runtime via **Settings → Providers** in the UI — they are encrypted with Fernet before being stored in the database.
 
 ---
 
-## Development Notes
+## Keyboard Shortcuts
 
-- All pages fall back to **mock data** when the backend is offline — you can develop the frontend without Docker running
-- The backend seeds provider metadata (names, slugs, icons) on first start; no manual DB setup needed
-- LiteLLM handles the provider-specific API differences; see `backend/app/services/litellm_gateway.py`
-- Langfuse is fully optional — all tracer calls are no-ops when keys are not set
-
----
-
----
-
-## Fine-Tune Studio (Phase 5)
-
-The studio runs a full QLoRA pipeline via Celery workers.
-
-### How it works
-
-1. Upload a JSONL dataset (instruction/output pairs) — stored in MinIO
-2. Configure LoRA rank, alpha, learning rate, epochs, quantization
-3. Celery worker downloads the dataset, runs Unsloth training, exports to GGUF via llama.cpp, registers with Ollama
-4. Live training monitor streams logs and loss curve via SSE
-5. After training, the model is available in the **Local Models** page
-
-### GPU support
-
-With NVIDIA GPU (CUDA):
-- The worker runs real Unsloth QLoRA training
-- Install GPU extras in the worker container:
-  ```bash
-  pip install "unsloth[colab-new] @ git+https://github.com/unslothai/unsloth.git" trl datasets torch
-  ```
-- Install llama.cpp for GGUF conversion:
-  ```bash
-  git clone https://github.com/ggerganov/llama.cpp /opt/llama.cpp
-  cd /opt/llama.cpp && pip install -r requirements.txt
-  ```
-- Set `LLAMA_CPP_PATH=/opt/llama.cpp` in `.env`
-- Enable GPU in `docker-compose.yml` (uncomment the `deploy.resources` block under the `celery` and `ollama` services)
-
-Without GPU (CPU / development):
-- The worker automatically detects no CUDA and runs **simulation mode**
-- Simulated training steps, realistic log output, placeholder GGUF, and Ollama registration all still work
-- Useful for testing the full UI flow without hardware
-
-### Supported base models (QLoRA)
-
-| ID | HuggingFace model | VRAM |
-|---|---|---|
-| `llama3-8b` | `unsloth/Meta-Llama-3-8B-Instruct-bnb-4bit` | ~6 GB |
-| `mistral-7b` | `unsloth/mistral-7b-instruct-v0.3-bnb-4bit` | ~5 GB |
-| `phi3-mini` | `unsloth/Phi-3-mini-4k-instruct-bnb-4bit` | ~3 GB |
-| `gemma2-9b` | `unsloth/gemma-2-9b-bnb-4bit` | ~7 GB |
+| Shortcut | Action |
+|----------|--------|
+| `Ctrl+K` / `Cmd+K` | Open command palette |
+| `Enter` | Send message in Playground |
+| `Shift+Enter` | Insert new line in Playground prompt |
+| `Escape` | Close modals, palette, dropdowns |
+| `↑` / `↓` | Navigate command palette results |
+| Arrow keys | Navigate command palette |
 
 ---
 
-## Phases
+## Architecture
 
-| Phase | Status | Description |
-|---|---|---|
-| 1 | Complete | Glassmorphic UI shell with mock data |
-| 2 | Complete | FastAPI backend, PostgreSQL, JWT auth, Docker Compose |
-| 3 | Complete | LiteLLM gateway, key validation, catalogue sync, Langfuse, Ollama proxy |
-| 4 | Complete | Session persistence, abort streaming, per-message ratings, real dashboard stats, timeseries charts |
-| 5 | Complete | Fine-Tune Studio: Celery worker, Unsloth QLoRA, GGUF export, Ollama deploy, simulation mode |
-| 6 | Planned | Prompt library, RAG pipelines, cost budgets, production hardening |
+```
+Browser ──► Next.js 16 (App Router)
+                │
+                │  REST + SSE
+                ▼
+           FastAPI backend  ──►  LiteLLM gateway  ──►  Anthropic / OpenAI /
+                │                                       OpenRouter / Gemini /
+                │                                       Groq / Ollama
+                ├──► PostgreSQL 16  (sessions, traces, providers, prompts, RAG)
+                ├──► Redis 7        (Celery task queue)
+                ├──► MinIO          (datasets, GGUF checkpoints)
+                └──► Langfuse       (optional trace forwarding)
+```
+
+**Mock-first design:** `lib/api-client.ts` wraps every API call with a `try/catch` that returns typed mock data on any error. This means the full UI is explorable without any backend — useful for demos, frontend development, and CI preview environments.
+
+**LiteLLM provider slug map:**
+
+| Provider | Prefix |
+|----------|--------|
+| Anthropic | *(none)* |
+| OpenAI | *(none)* |
+| OpenRouter | `openrouter/` |
+| Gemini | `gemini/` |
+| Groq | `groq/` |
+| Ollama | `ollama/` |
+
+---
+
+## Project Structure
+
+```
+llm-lab/
+├── app/                        # Next.js App Router pages
+│   ├── page.tsx                # Dashboard (stats, quick actions, recent sessions)
+│   ├── playground/             # Multi-model comparison playground
+│   ├── catalogue/              # Model catalogue (200+ models, filters)
+│   ├── providers/              # Provider key management
+│   ├── observability/          # Traces, charts, Langfuse integration
+│   ├── rag/                    # RAG knowledge base management
+│   ├── prompts/                # Prompt library
+│   ├── studio/                 # Fine-tuning wizard (5 steps)
+│   ├── models/local/           # Local Ollama model management
+│   ├── help/                   # Help & manual page
+│   ├── settings/               # User settings (8 sections)
+│   ├── layout.tsx              # Root layout (providers, sidebar, cursor)
+│   └── globals.css             # CSS variables, glassmorphic classes, theme overrides
+│
+├── components/
+│   ├── layout/
+│   │   ├── Sidebar.tsx         # Navigation sidebar with ⌘K chip
+│   │   └── TopBar.tsx          # Mobile hamburger + notification bell
+│   ├── ui/
+│   │   ├── CommandPalette.tsx  # Ctrl+K palette (portal, fuzzy search)
+│   │   ├── CommandPaletteWrapper.tsx  # Client wrapper for palette state
+│   │   ├── Toast.tsx           # ToastProvider + useToast() hook
+│   │   └── Tooltip.tsx         # InfoTip hover tooltip
+│   ├── auth/
+│   │   └── AuthModal.tsx       # Sign-in / register modal
+│   ├── cursor/
+│   │   └── StarDust.tsx        # Canvas particle cursor (light/dark aware)
+│   └── AppearanceInit.tsx      # Restores theme/accent from localStorage on mount
+│
+├── lib/
+│   ├── api-client.ts           # Typed API client + automatic mock fallback
+│   ├── mock-data.ts            # Realistic mock data for all features
+│   ├── auth-context.tsx        # React auth context (JWT, refresh)
+│   └── layout-context.tsx      # Mobile sidebar open/close state
+│
+└── backend/
+    └── app/
+        ├── api/                # FastAPI routers
+        │   ├── auth.py         # /auth — register, login, refresh
+        │   ├── providers.py    # /providers — CRUD, validate, revoke
+        │   ├── models.py       # /models — list, filter
+        │   ├── catalogue.py    # /catalogue — sync trigger
+        │   ├── sessions.py     # /sessions — playground session persistence
+        │   ├── chat.py         # /chat/stream — SSE streaming endpoint
+        │   ├── traces.py       # /traces — Langfuse trace read/write
+        │   ├── fine_tune.py    # /fine-tune — job CRUD, log streaming
+        │   ├── ollama.py       # /ollama — list, pull, delete local models
+        │   ├── dashboard.py    # /dashboard/stats — summary tile data
+        │   ├── prompts.py      # /prompts — prompt library CRUD
+        │   └── rag.py          # /rag — knowledge base + document CRUD
+        ├── models/             # SQLAlchemy ORM models
+        └── services/
+            ├── litellm_gateway.py   # LiteLLM streaming + provider routing
+            ├── catalogue_sync.py    # Provider model list sync
+            └── langfuse_tracer.py   # Langfuse integration (no-op if unconfigured)
+```
+
+---
+
+## API Reference
+
+The FastAPI backend auto-generates interactive docs:
+
+- **Swagger UI:** http://localhost:8000/docs
+- **ReDoc:** http://localhost:8000/redoc
+
+Key endpoints:
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `POST` | `/api/auth/register` | Create account |
+| `POST` | `/api/auth/login` | Get JWT tokens |
+| `GET` | `/api/providers` | List providers with status |
+| `POST` | `/api/providers/{slug}/validate` | Validate API key |
+| `GET` | `/api/models` | List models (filter by provider, tag) |
+| `POST` | `/api/catalogue/sync` | Trigger model catalogue sync |
+| `POST` | `/api/chat/stream` | SSE streaming chat |
+| `GET` | `/api/sessions` | List playground sessions |
+| `GET` | `/api/traces` | List LLM traces |
+| `GET` | `/api/traces/summary` | Aggregate stats for dashboard |
+| `POST` | `/api/fine-tune/jobs` | Create fine-tune job |
+| `GET` | `/api/ollama/models` | List local Ollama models |
+| `POST` | `/api/ollama/pull` | Pull model (SSE progress) |
+| `GET` | `/api/prompts` | List prompt library |
+| `POST` | `/api/rag/kb` | Create knowledge base |
+| `POST` | `/api/rag/kb/{id}/documents` | Upload document |
+| `GET` | `/api/dashboard/stats` | Dashboard summary tile data |
+
+---
+
+## Contributing
+
+1. Fork the repository
+2. Create a feature branch: `git checkout -b feat/my-feature`
+3. Make changes — frontend-only changes don't require the backend running (`npm run dev` is enough)
+4. Run type-check: `npm run type-check`
+5. Commit and open a PR
+
+Frontend and backend are independently deployable. The mock-first API client means frontend PRs can be reviewed and tested without any backend setup.
