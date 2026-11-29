@@ -54,3 +54,4 @@ minio-data/
 # Misc
 *.bak
 *.tmp
+.claude/worktrees/
