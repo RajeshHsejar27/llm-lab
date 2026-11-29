@@ -21,8 +21,16 @@ import {
   Square,
   History,
   Clock,
+  Terminal,
+  BarChart2,
+  BookOpen,
+  Search,
+  Paperclip,
+  GitBranch,
 } from "lucide-react";
-import { MODELS, PROVIDERS } from "@/lib/mock-data";
+import { InfoTip } from "@/components/ui/Tooltip";
+import { useToast } from "@/components/ui/Toast";
+import { MODELS, PROVIDERS, MOCK_PROMPTS } from "@/lib/mock-data";
 import { cn } from "@/lib/utils";
 import {
   streamChat,
@@ -54,6 +62,7 @@ interface Message {
   backendId?: number;
   role: "user" | "assistant";
   content: string;
+  imageUrl?: string;
   isStreaming?: boolean;
   latency?: number;
   tokens?: number;
@@ -66,10 +75,84 @@ interface Panel {
   modelId: string;
   messages: Message[];
   showSettings: boolean;
+  showSystem: boolean;
+  systemPrompt: string;
   temperature: number;
   maxTokens: number;
   topP: number;
 }
+
+// ─── Variable Fill Modal (Enhancement I) ──────────────────────────────────────
+
+function VariableFillModal({
+  vars,
+  values,
+  onChange,
+  onInsert,
+  onClose,
+}: {
+  vars: string[];
+  values: Record<string, string>;
+  onChange: (key: string, val: string) => void;
+  onInsert: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-6 bg-black/60 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        className="glass-heavy rounded-2xl w-full max-w-md border border-[rgba(255,255,255,0.12)] p-6 animate-slide-up shadow-glass"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between mb-5">
+          <div>
+            <h3 className="text-[15px] font-bold text-white">Fill template variables</h3>
+            <p className="text-[11px] text-white/35 mt-0.5">{vars.length} variable{vars.length !== 1 ? "s" : ""} detected</p>
+          </div>
+          <button onClick={onClose} className="text-white/30 hover:text-white/70 transition-colors">
+            <X size={14} />
+          </button>
+        </div>
+        <div className="space-y-4">
+          {vars.map((v) => (
+            <div key={v}>
+              <label className="text-[11px] font-semibold text-white/40 uppercase tracking-widest mb-1.5 block font-mono">
+                {"{"}
+                {v}
+                {"}"}
+              </label>
+              <input
+                autoFocus={v === vars[0]}
+                value={values[v] ?? ""}
+                onChange={(e) => onChange(v, e.target.value)}
+                className="w-full glass rounded-xl px-3.5 py-2.5 text-[13px] text-white/80 border border-[rgba(255,255,255,0.1)] outline-none bg-transparent focus:border-[rgba(255,255,255,0.25)] transition-colors placeholder-white/20"
+                placeholder={`Enter ${v}…`}
+              />
+            </div>
+          ))}
+        </div>
+        <div className="flex gap-2 mt-5">
+          <button
+            onClick={onClose}
+            className="flex-1 glass rounded-xl px-4 py-2.5 text-[12px] font-semibold border border-[rgba(255,255,255,0.08)] text-white/50 hover:text-white/70 transition-colors"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={onInsert}
+            className="flex-1 glass-md rounded-xl px-4 py-2.5 text-[12px] font-bold border border-[rgba(255,255,255,0.18)] text-white hover:bg-white/10 transition-colors"
+          >
+            Insert Prompt
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── Model Selector ────────────────────────────────────────────────────────────
 
 function ModelSelector({
   value,
@@ -159,6 +242,8 @@ function MetricPill({ label, value }: { label: string; value: string }) {
   );
 }
 
+// ─── Playground Panel (with Enhancement D – branching) ────────────────────────
+
 function PlaygroundPanel({
   panel,
   onUpdate,
@@ -166,6 +251,8 @@ function PlaygroundPanel({
   canRemove,
   liveModels,
   backendLive,
+  onBranch,
+  className,
 }: {
   panel: Panel;
   onUpdate: (p: Partial<Panel>) => void;
@@ -173,8 +260,13 @@ function PlaygroundPanel({
   canRemove: boolean;
   liveModels: ModelOut[];
   backendLive: boolean;
+  onBranch: (msgId: string, newContent: string) => void;
+  className?: string;
 }) {
   const chatRef = useRef<HTMLDivElement>(null);
+  // Enhancement D local state
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editingContent, setEditingContent] = useState("");
 
   useEffect(() => {
     if (chatRef.current) {
@@ -201,7 +293,7 @@ function PlaygroundPanel({
   };
 
   return (
-    <div className="flex-1 flex flex-col glass rounded-2xl border border-[rgba(255,255,255,0.09)] overflow-hidden min-w-0">
+    <div className={cn("flex-1 flex flex-col glass rounded-2xl border border-[rgba(255,255,255,0.09)] overflow-hidden min-w-0", className)}>
       {/* Panel header */}
       <div className="flex items-center gap-2 px-4 py-3 border-b border-[rgba(255,255,255,0.07)] shrink-0">
         <ModelSelector
@@ -221,6 +313,18 @@ function PlaygroundPanel({
           >
             <Sliders size={12} />
           </button>
+          <button
+            onClick={() => onUpdate({ showSystem: !panel.showSystem })}
+            className={cn(
+              "glass rounded-lg p-2 border transition-all duration-200",
+              panel.showSystem
+                ? "border-[rgba(255,255,255,0.2)] text-white/80 bg-[rgba(255,255,255,0.07)]"
+                : "border-[rgba(255,255,255,0.08)] text-white/40 hover:text-white/70"
+            )}
+            title="System Prompt"
+          >
+            <Terminal size={12} />
+          </button>
           <button className="glass rounded-lg p-2 border border-[rgba(255,255,255,0.08)] text-white/40 hover:text-white/70 transition-all duration-200">
             <Maximize2 size={12} />
           </button>
@@ -239,12 +343,15 @@ function PlaygroundPanel({
       {panel.showSettings && (
         <div className="px-4 py-3 border-b border-[rgba(255,255,255,0.06)] bg-[rgba(255,255,255,0.02)] space-y-3 shrink-0">
           {[
-            { label: "Temperature", key: "temperature" as const, min: 0, max: 2, step: 0.05 },
-            { label: "Top-P", key: "topP" as const, min: 0, max: 1, step: 0.05 },
-            { label: "Max Tokens", key: "maxTokens" as const, min: 256, max: 8192, step: 256 },
+            { label: "Temperature", key: "temperature" as const, min: 0, max: 2, step: 0.05, tip: "Controls randomness. Higher values (e.g. 1.5) make output more creative and varied; lower values (e.g. 0.2) make it more focused and deterministic." },
+            { label: "Top-P", key: "topP" as const, min: 0, max: 1, step: 0.05, tip: "Nucleus sampling: only tokens whose cumulative probability reaches Top-P are considered. Lower values narrow the vocabulary; 1.0 includes all tokens." },
+            { label: "Max Tokens", key: "maxTokens" as const, min: 256, max: 8192, step: 256, tip: "" },
           ].map((s) => (
             <div key={s.key} className="flex items-center gap-3">
-              <span className="text-[10px] text-white/40 w-28 font-medium">{s.label}</span>
+              <span className="flex items-center gap-1 text-[10px] text-white/40 w-28 font-medium">
+                {s.label}
+                {s.tip && <InfoTip tip={s.tip} />}
+              </span>
               <input
                 type="range"
                 min={s.min}
@@ -260,6 +367,20 @@ function PlaygroundPanel({
         </div>
       )}
 
+      {/* System prompt */}
+      {panel.showSystem && (
+        <div className="px-4 py-3 border-b border-[rgba(255,255,255,0.06)] bg-[rgba(255,255,255,0.02)] shrink-0">
+          <div className="text-[10px] text-white/30 font-semibold uppercase tracking-widest mb-2">System Prompt</div>
+          <textarea
+            rows={4}
+            value={panel.systemPrompt}
+            onChange={(e) => onUpdate({ systemPrompt: e.target.value })}
+            placeholder="You are a helpful assistant..."
+            className="w-full bg-transparent text-[12px] text-white/70 border border-[rgba(255,255,255,0.08)] rounded-xl p-3 outline-none resize-none placeholder-white/20 leading-relaxed focus:border-[rgba(255,255,255,0.18)] transition-all duration-200"
+          />
+        </div>
+      )}
+
       {/* Chat area */}
       <div ref={chatRef} className="flex-1 overflow-y-auto px-4 py-4 space-y-4 min-h-0">
         {panel.messages.length === 0 && (
@@ -272,7 +393,7 @@ function PlaygroundPanel({
           </div>
         )}
         {panel.messages.map((msg) => (
-          <div key={msg.id} className={cn("flex gap-3 animate-slide-up", msg.role === "user" && "flex-row-reverse")}>
+          <div key={msg.id} className={cn("flex gap-3 animate-slide-up group", msg.role === "user" && "flex-row-reverse")}>
             <div className={cn(
               "w-6 h-6 rounded-lg flex items-center justify-center text-[9px] font-bold shrink-0",
               msg.role === "user"
@@ -281,37 +402,93 @@ function PlaygroundPanel({
             )}>
               {msg.role === "user" ? "U" : "AI"}
             </div>
-            <div className={cn(
-              "max-w-[85%] rounded-2xl px-4 py-3",
-              msg.role === "user"
-                ? "glass-md border border-[rgba(255,255,255,0.1)] text-white/90"
-                : "glass border border-[rgba(255,255,255,0.07)] text-white/80"
-            )}>
-              <p className={cn("text-[12px] leading-relaxed whitespace-pre-wrap", msg.isStreaming && "streaming-cursor")}>
-                {msg.content}
-              </p>
-              {msg.role === "assistant" && !msg.isStreaming && msg.latency && (
-                <div className="flex items-center gap-2 mt-3 pt-2.5 border-t border-[rgba(255,255,255,0.06)]">
-                  <MetricPill label="⏱" value={`${msg.latency}ms`} />
-                  <MetricPill label="⬡" value={`${msg.tokens} tok`} />
-                  <MetricPill label="$" value={`${msg.cost?.toFixed(5)}`} />
-                  <div className="ml-auto flex items-center gap-1">
-                    <button className="text-white/25 hover:text-white/60 transition-colors" onClick={() => navigator.clipboard.writeText(msg.content)}>
-                      <Copy size={11} />
-                    </button>
-                    <button
-                      onClick={() => handleRate(msg, 1)}
-                      className={cn("transition-colors", msg.rating === 1 ? "text-white/80" : "text-white/25 hover:text-white/70")}
-                    >
-                      <ThumbsUp size={11} />
-                    </button>
-                    <button
-                      onClick={() => handleRate(msg, -1)}
-                      className={cn("transition-colors", msg.rating === -1 ? "text-white/80" : "text-white/25 hover:text-white/70")}
-                    >
-                      <ThumbsDown size={11} />
-                    </button>
+            <div className="max-w-[85%] flex flex-col items-end">
+              <div className={cn(
+                "rounded-2xl px-4 py-3 w-full",
+                msg.role === "user"
+                  ? "glass-md border border-[rgba(255,255,255,0.1)] text-white/90"
+                  : "glass border border-[rgba(255,255,255,0.07)] text-white/80"
+              )}>
+                {/* Enhancement C: show attached image */}
+                {msg.imageUrl && (
+                  <img
+                    src={msg.imageUrl}
+                    alt="attachment"
+                    className="w-24 h-24 rounded-xl object-cover mb-2 border border-white/15"
+                  />
+                )}
+                {/* Enhancement D: edit mode */}
+                {msg.role === "user" && editingMsgId === msg.id ? (
+                  <textarea
+                    value={editingContent}
+                    onChange={(e) => setEditingContent(e.target.value)}
+                    rows={3}
+                    autoFocus
+                    className="w-full bg-transparent text-[12px] text-white/80 border border-white/20 rounded-xl p-2 outline-none resize-none leading-relaxed"
+                  />
+                ) : (
+                  <p className={cn("text-[12px] leading-relaxed whitespace-pre-wrap", msg.isStreaming && "streaming-cursor")}>
+                    {msg.content}
+                  </p>
+                )}
+                {msg.role === "assistant" && !msg.isStreaming && msg.latency && (
+                  <div className="flex items-center gap-2 mt-3 pt-2.5 border-t border-[rgba(255,255,255,0.06)]">
+                    <MetricPill label="⏱" value={`${msg.latency}ms`} />
+                    <MetricPill label="⬡" value={`${msg.tokens} tok`} />
+                    <MetricPill label="$" value={`${msg.cost?.toFixed(5)}`} />
+                    <div className="ml-auto flex items-center gap-1">
+                      <button className="text-white/25 hover:text-white/60 transition-colors" onClick={() => navigator.clipboard.writeText(msg.content)}>
+                        <Copy size={11} />
+                      </button>
+                      <button
+                        onClick={() => handleRate(msg, 1)}
+                        className={cn("transition-colors", msg.rating === 1 ? "text-white/80" : "text-white/25 hover:text-white/70")}
+                      >
+                        <ThumbsUp size={11} />
+                      </button>
+                      <button
+                        onClick={() => handleRate(msg, -1)}
+                        className={cn("transition-colors", msg.rating === -1 ? "text-white/80" : "text-white/25 hover:text-white/70")}
+                      >
+                        <ThumbsDown size={11} />
+                      </button>
+                    </div>
                   </div>
+                )}
+              </div>
+              {/* Enhancement D: branch controls */}
+              {msg.role === "user" && (
+                <div className="flex items-center gap-1 mt-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                  {editingMsgId === msg.id ? (
+                    <>
+                      <button
+                        onClick={() => {
+                          onBranch(msg.id, editingContent);
+                          setEditingMsgId(null);
+                        }}
+                        className="glass rounded-lg px-2 py-1 text-[10px] font-semibold border border-white/15 text-white/70 hover:text-white transition-colors"
+                      >
+                        Branch from here
+                      </button>
+                      <button
+                        onClick={() => setEditingMsgId(null)}
+                        className="text-white/30 hover:text-white/60 transition-colors"
+                      >
+                        <X size={10} />
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      onClick={() => {
+                        setEditingMsgId(msg.id);
+                        setEditingContent(msg.content);
+                      }}
+                      className="text-white/20 hover:text-white/60 transition-colors"
+                      title="Edit & branch from here"
+                    >
+                      <GitBranch size={11} />
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -332,19 +509,314 @@ function PlaygroundPanel({
   );
 }
 
+// ─── Comparison Modal ─────────────────────────────────────────────────────────
+
+function ComparisonModal({ panels, onClose }: { panels: Panel[]; onClose: () => void }) {
+  const completedPanels = panels.map((p) => {
+    const assistantMsgs = p.messages.filter((m) => m.role === "assistant" && !m.isStreaming);
+    const withLatency = assistantMsgs.filter((m) => m.latency != null);
+    const avgLatency = withLatency.length
+      ? Math.round(withLatency.reduce((s, m) => s + (m.latency ?? 0), 0) / withLatency.length)
+      : null;
+    const totalTokens = assistantMsgs.reduce((s, m) => s + (m.tokens ?? 0), 0);
+    const totalCost = assistantMsgs.reduce((s, m) => s + (m.cost ?? 0), 0);
+    const ratedMsgs = assistantMsgs.filter((m) => m.rating != null);
+    const avgQuality = ratedMsgs.length
+      ? (ratedMsgs.reduce((s, m) => s + (m.rating ?? 0), 0) / ratedMsgs.length).toFixed(1)
+      : null;
+    const lastMsg = assistantMsgs.at(-1);
+    return { panel: p, avgLatency, totalTokens, totalCost, avgQuality, lastPreview: lastMsg?.content.slice(0, 200) ?? "—" };
+  });
+
+  const minLatency = Math.min(...completedPanels.filter((p) => p.avgLatency != null).map((p) => p.avgLatency!));
+  const minTokens = Math.min(...completedPanels.map((p) => p.totalTokens));
+  const minCost = Math.min(...completedPanels.map((p) => p.totalCost));
+
+  const exportJson = () => {
+    const data = completedPanels.map((p) => ({
+      model: p.panel.modelId,
+      avgLatencyMs: p.avgLatency,
+      totalTokens: p.totalTokens,
+      totalCostUsd: p.totalCost,
+      avgQuality: p.avgQuality,
+      lastResponsePreview: p.lastPreview,
+    }));
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `comparison-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const exportMarkdown = () => {
+    const header = `| Metric | ${completedPanels.map((p) => p.panel.modelId).join(" | ")} |`;
+    const sep = `|--------|${completedPanels.map(() => "--------|").join("")}`;
+    const rows = [
+      ["Avg Latency", completedPanels.map((p) => p.avgLatency != null ? `${p.avgLatency}ms` : "—")],
+      ["Total Tokens", completedPanels.map((p) => String(p.totalTokens))],
+      ["Est. Cost", completedPanels.map((p) => `$${p.totalCost.toFixed(5)}`)],
+      ["Avg Quality", completedPanels.map((p) => p.avgQuality ?? "—")],
+    ].map(([label, vals]) => `| ${label} | ${(vals as string[]).join(" | ")} |`);
+    const md = [header, sep, ...rows].join("\n");
+    const url = URL.createObjectURL(new Blob([md], { type: "text/markdown" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `comparison-${new Date().toISOString().slice(0, 10)}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const ROWS: { label: string; render: (p: typeof completedPanels[0], i: number) => React.ReactNode }[] = [
+    {
+      label: "Model",
+      render: (p) => (
+        <span className="glass rounded-md px-2 py-1 text-[10px] font-bold text-white/60 border border-[rgba(255,255,255,0.1)] tracking-wider">
+          {p.panel.modelId.slice(0, 20)}
+        </span>
+      ),
+    },
+    {
+      label: "Responses",
+      render: (p) => <span>{p.panel.messages.filter((m) => m.role === "assistant" && !m.isStreaming).length}</span>,
+    },
+    {
+      label: "Avg Latency",
+      render: (p) => (
+        <span className="flex items-center gap-1.5">
+          {p.avgLatency != null ? `${p.avgLatency}ms` : "—"}
+          {p.avgLatency === minLatency && p.avgLatency != null && (
+            <span className="text-[8px] font-bold bg-white/15 rounded px-1.5 py-0.5">BEST</span>
+          )}
+        </span>
+      ),
+    },
+    {
+      label: "Total Tokens",
+      render: (p) => (
+        <span className="flex items-center gap-1.5 font-mono">
+          {p.totalTokens}
+          {p.totalTokens === minTokens && p.totalTokens > 0 && (
+            <span className="text-[8px] font-bold bg-white/15 rounded px-1.5 py-0.5">BEST</span>
+          )}
+        </span>
+      ),
+    },
+    {
+      label: "Est. Cost",
+      render: (p) => (
+        <span className="flex items-center gap-1.5 font-mono">
+          ${p.totalCost.toFixed(5)}
+          {p.totalCost === minCost && p.totalCost > 0 && (
+            <span className="text-[8px] font-bold bg-white/15 rounded px-1.5 py-0.5">BEST</span>
+          )}
+        </span>
+      ),
+    },
+    {
+      label: "Avg Quality",
+      render: (p) => <span>{p.avgQuality ?? "—"}</span>,
+    },
+    {
+      label: "Last Response",
+      render: (p) => (
+        <span className="text-[11px] text-white/50 line-clamp-3">{p.lastPreview}</span>
+      ),
+    },
+  ];
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-6 bg-black/60 backdrop-blur-sm" onClick={onClose}>
+      <div
+        className="glass-heavy rounded-3xl border border-[rgba(255,255,255,0.12)] w-full max-w-4xl max-h-[85vh] overflow-hidden flex flex-col animate-slide-up shadow-glass"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between px-6 py-4 border-b border-[rgba(255,255,255,0.08)] shrink-0">
+          <div>
+            <h2 className="text-[16px] font-bold text-white">Model Comparison</h2>
+            <p className="text-[11px] text-white/35 mt-0.5">Session results summary</p>
+          </div>
+          <button onClick={onClose} className="glass rounded-xl p-2 border border-[rgba(255,255,255,0.08)] text-white/40 hover:text-white/80 transition-colors">
+            <X size={14} />
+          </button>
+        </div>
+
+        <div className="overflow-y-auto flex-1 px-6 py-4">
+          <div className="space-y-2">
+            {ROWS.map((row, ri) => (
+              <div key={row.label} className={cn("flex items-start gap-4 rounded-xl px-3 py-3", ri % 2 === 1 && "bg-white/2")}>
+                <span className="text-[11px] font-semibold text-white/40 uppercase tracking-widest w-32 shrink-0 pt-1">{row.label}</span>
+                <div className="flex flex-1 gap-3">
+                  {completedPanels.map((p, ci) => (
+                    <div key={ci} className="flex-1 glass rounded-xl p-3 border border-[rgba(255,255,255,0.07)] text-[13px] text-white/80">
+                      {row.render(p, ci)}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3 px-6 py-4 border-t border-[rgba(255,255,255,0.08)] shrink-0">
+          <span className="text-[11px] text-white/30 mr-auto">Export comparison</span>
+          <button
+            onClick={exportJson}
+            className="glass rounded-xl px-4 py-2 text-[12px] font-semibold text-white/60 border border-[rgba(255,255,255,0.1)] hover:border-[rgba(255,255,255,0.2)] hover:text-white/80 transition-all duration-200"
+          >
+            Export JSON
+          </button>
+          <button
+            onClick={exportMarkdown}
+            className="glass rounded-xl px-4 py-2 text-[12px] font-semibold text-white/60 border border-[rgba(255,255,255,0.1)] hover:border-[rgba(255,255,255,0.2)] hover:text-white/80 transition-all duration-200"
+          >
+            Export Markdown
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── Main Page ────────────────────────────────────────────────────────────────
+
 export default function PlaygroundPage() {
+  const toast = useToast();
   const [sessionName, setSessionName] = useState("Untitled Session");
   const [editingName, setEditingName] = useState(false);
   const [prompt, setPrompt] = useState("");
   const [sending, setSending] = useState(false);
-  const [activeTab, setActiveTab] = useState<"chat" | "notes" | "history">("chat");
+  const [activeTab, setActiveTab] = useState<"chat" | "notes" | "history" | "prompts">("chat");
   const [notes, setNotes] = useState("");
   const [pastSessions, setPastSessions] = useState<SessionOut[]>([]);
+  const [promptSearch, setPromptSearch] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [backendLive, setBackendLive] = useState(false);
   const [liveModels, setLiveModels] = useState<ModelOut[]>([]);
+  const [showComparison, setShowComparison] = useState(false);
   const abortControllerRef = useRef<AbortController | null>(null);
+
+  // Enhancement C – image attach
+  const [attachedImage, setAttachedImage] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Enhancement K – drag reorder
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+
+  // Enhancement I – variable substitution modal
+  const [showVarModal, setShowVarModal] = useState(false);
+  const [varTemplate, setVarTemplate] = useState("");
+  const [varValues, setVarValues] = useState<Record<string, string>>({});
+  const [detectedVars, setDetectedVars] = useState<string[]>([]);
+
+  // Enhancement I – detect & prompt for variables before injecting
+  const injectPromptWithVars = useCallback((content: string) => {
+    const matches = [...content.matchAll(/\{(\w+)\}/g)];
+    const vars = [...new Set(matches.map((m) => m[1]))];
+    if (vars.length > 0) {
+      setVarTemplate(content);
+      setDetectedVars(vars);
+      setVarValues(Object.fromEntries(vars.map((v) => [v, ""])));
+      setShowVarModal(true);
+    } else {
+      setPrompt(content);
+    }
+  }, []);
+
+  const handleVarInsert = () => {
+    let result = varTemplate;
+    for (const [key, val] of Object.entries(varValues)) {
+      result = result.replaceAll(`{${key}}`, val);
+    }
+    setPrompt(result);
+    setShowVarModal(false);
+  };
+
+  // Enhancement C – file reader
+  const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => setAttachedImage(ev.target?.result as string);
+    reader.readAsDataURL(file);
+    e.target.value = "";
+  };
+
+  // Enhancement J – share session
+  const shareSession = async () => {
+    try {
+      const data = {
+        sessionName,
+        panels: panels.map((p) => ({ modelId: p.modelId, messages: p.messages })),
+      };
+      const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(data))));
+      const url = `${window.location.origin}/playground?session=${encoded}`;
+      await navigator.clipboard.writeText(url);
+      toast.toast("Share link copied to clipboard", "success");
+    } catch {
+      toast.toast("Failed to copy link", "error");
+    }
+  };
+
+  // Enhancement D – branch from a user message (trim all panels, load new prompt)
+  const handleBranch = useCallback((msgId: string, newContent: string) => {
+    setPanels((ps) =>
+      ps.map((p) => {
+        const idx = p.messages.findIndex((m) => m.id === msgId);
+        if (idx === -1) return p;
+        return { ...p, messages: p.messages.slice(0, idx) };
+      })
+    );
+    setPrompt(newContent);
+    toast.toast("Branched — edit and send to continue", "success");
+  }, [toast]);
+
+  // Enhancement J – restore session from ?session= URL param
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const sessionParam = params.get("session");
+    if (!sessionParam) return;
+    try {
+      const data = JSON.parse(decodeURIComponent(escape(atob(sessionParam))));
+      if (data.sessionName) setSessionName(data.sessionName);
+      if (Array.isArray(data.panels) && data.panels.length) {
+        setPanels(
+          data.panels.map((p: { modelId: string; messages: Message[] }, i: number) => ({
+            id: `restored-${i}`,
+            modelId: p.modelId ?? "claude-3-5-sonnet",
+            messages: Array.isArray(p.messages) ? p.messages : [],
+            showSettings: false,
+            showSystem: false,
+            systemPrompt: "",
+            temperature: 0.7,
+            maxTokens: 2048,
+            topP: 0.95,
+          }))
+        );
+        toast.toast("Session restored from shared link", "success");
+      }
+    } catch {
+      // malformed URL param — ignore
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Enhancement I – inject prompt from prompts page (with variable detection)
+  useEffect(() => {
+    const raw = sessionStorage.getItem("llmlab_inject_prompt");
+    if (raw) {
+      try {
+        const { content } = JSON.parse(raw);
+        sessionStorage.removeItem("llmlab_inject_prompt");
+        injectPromptWithVars(content);
+        if (![...content.matchAll(/\{(\w+)\}/g)].length) {
+          toast.toast("Prompt loaded", "success");
+        }
+      } catch {}
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     checkHealth().then((alive) => {
@@ -357,8 +829,8 @@ export default function PlaygroundPage() {
   }, []);
 
   const [panels, setPanels] = useState<Panel[]>([
-    { id: "p1", modelId: "claude-3-5-sonnet", messages: [], showSettings: false, temperature: 0.7, maxTokens: 2048, topP: 0.95 },
-    { id: "p2", modelId: "gpt-4o", messages: [], showSettings: false, temperature: 0.7, maxTokens: 2048, topP: 0.95 },
+    { id: "p1", modelId: "claude-3-5-sonnet", messages: [], showSettings: false, showSystem: false, systemPrompt: "", temperature: 0.7, maxTokens: 2048, topP: 0.95 },
+    { id: "p2", modelId: "gpt-4o", messages: [], showSettings: false, showSystem: false, systemPrompt: "", temperature: 0.7, maxTokens: 2048, topP: 0.95 },
   ]);
 
   const updatePanel = (id: string, update: Partial<Panel>) => {
@@ -375,7 +847,7 @@ export default function PlaygroundPage() {
     const unusedModelId = allModels.find((id) => !panels.some((p) => p.modelId === id)) ?? allModels[0];
     setPanels((ps) => [
       ...ps,
-      { id: `p${Date.now()}`, modelId: unusedModelId, messages: [], showSettings: false, temperature: 0.7, maxTokens: 2048, topP: 0.95 },
+      { id: `p${Date.now()}`, modelId: unusedModelId, messages: [], showSettings: false, showSystem: false, systemPrompt: "", temperature: 0.7, maxTokens: 2048, topP: 0.95 },
     ]);
   };
 
@@ -383,7 +855,6 @@ export default function PlaygroundPage() {
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
     setSending(false);
-    // Mark any still-streaming messages as done
     setPanels((ps) =>
       ps.map((p) => ({
         ...p,
@@ -399,7 +870,6 @@ export default function PlaygroundPage() {
       const detail = await getSession(s.id);
       setSessionId(detail.id);
       setSessionName(detail.name);
-      // Re-hydrate panels from messages (one panel per model used)
       const modelIds = detail.model_ids.length ? detail.model_ids : [panels[0].modelId];
       const newPanels: Panel[] = modelIds.map((modelId, i) => {
         const panelMessages: Message[] = detail.messages
@@ -415,6 +885,8 @@ export default function PlaygroundPage() {
           modelId,
           messages: panelMessages,
           showSettings: false,
+          showSystem: false,
+          systemPrompt: "",
           temperature: 0.7,
           maxTokens: 2048,
           topP: 0.95,
@@ -430,7 +902,9 @@ export default function PlaygroundPage() {
   const sendMessage = useCallback(async () => {
     if (!prompt.trim() || sending) return;
     const userMsg = prompt.trim();
+    const imageSnapshot = attachedImage;
     setPrompt("");
+    setAttachedImage(null); // Enhancement C: clear image after send
     setSending(true);
 
     const controller = new AbortController();
@@ -440,6 +914,14 @@ export default function PlaygroundPage() {
     const streamingIds = panels.map((p) => ({ panelId: p.id, msgId: `a${Date.now()}-${p.id}` }));
     const panelSnapshot = [...panels];
 
+    // Enhancement C: build user message with optional imageUrl
+    const userMsgObj: Message = {
+      id: userMsgId,
+      role: "user" as const,
+      content: userMsg,
+      ...(imageSnapshot ? { imageUrl: imageSnapshot } : {}),
+    };
+
     setPanels((ps) =>
       ps.map((p) => {
         const sid = streamingIds.find((s) => s.panelId === p.id)!;
@@ -447,7 +929,7 @@ export default function PlaygroundPage() {
           ...p,
           messages: [
             ...p.messages,
-            { id: userMsgId, role: "user" as const, content: userMsg },
+            userMsgObj,
             { id: sid.msgId, role: "assistant" as const, content: "", isStreaming: true },
           ],
         };
@@ -470,12 +952,15 @@ export default function PlaygroundPage() {
     panelSnapshot.forEach((panel) => {
       const { msgId } = streamingIds.find((s) => s.panelId === panel.id)!;
       const historyMessages = panel.messages.map((m) => ({ role: m.role, content: m.content }));
+      const systemMessages = panel.systemPrompt.trim()
+        ? [{ role: "system" as const, content: panel.systemPrompt.trim() }]
+        : [];
 
       if (backendLive) {
         streamChat({
           sessionId: activeSessionId ?? undefined,
           modelId: panel.modelId,
-          messages: [...historyMessages, { role: "user", content: userMsg }],
+          messages: [...systemMessages, ...historyMessages, { role: "user", content: userMsg }],
           temperature: panel.temperature,
           maxTokens: panel.maxTokens,
           topP: panel.topP,
@@ -557,13 +1042,31 @@ export default function PlaygroundPage() {
         }, 28);
       }
     });
-  }, [prompt, sending, panels, backendLive, sessionId, sessionName]);
+  }, [prompt, attachedImage, sending, panels, backendLive, sessionId, sessionName]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       sendMessage();
     }
+  };
+
+  const exportSession = () => {
+    const date = new Date().toISOString().slice(0, 10);
+    const slug = sessionName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+    const md = panels.map((p, i) => {
+      const lines = [`## Panel ${i + 1} — ${p.modelId}`, ""];
+      for (const m of p.messages) {
+        lines.push(`**${m.role === "user" ? "User" : "Assistant"}:** ${m.content}`, "");
+      }
+      return lines.join("\n");
+    }).join("\n---\n\n");
+    const url = URL.createObjectURL(new Blob([md], { type: "text/markdown" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${slug}-${date}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -594,7 +1097,7 @@ export default function PlaygroundPage() {
             className="flex items-center gap-1.5 glass rounded-xl px-3 py-1.5 text-[11px] font-semibold text-white/50 border border-[rgba(255,255,255,0.08)] hover:border-[rgba(255,255,255,0.2)] hover:text-white/80 transition-all duration-200"
           >
             <Plus size={12} />
-            Add Model
+            <span className="hidden sm:inline">Add Model</span>
           </button>
         )}
 
@@ -611,19 +1114,46 @@ export default function PlaygroundPage() {
           >
             <History size={13} />
           </button>
-          {[
-            { icon: Share2, label: "Share" },
-            { icon: Download, label: "Export" },
-            { icon: MoreHorizontal, label: "More" },
-          ].map((btn) => (
+          <button
+            onClick={() => setActiveTab(activeTab === "prompts" ? "chat" : "prompts")}
+            className={cn(
+              "glass rounded-xl p-2 border transition-all duration-200",
+              activeTab === "prompts"
+                ? "border-[rgba(255,255,255,0.2)] text-white/80 bg-[rgba(255,255,255,0.07)]"
+                : "border-[rgba(255,255,255,0.08)] text-white/40 hover:text-white/70"
+            )}
+            title="Browse Prompts"
+          >
+            <BookOpen size={13} />
+          </button>
+          {panels.some((p) => p.messages.some((m) => m.role === "assistant" && !m.isStreaming && m.latency)) && (
             <button
-              key={btn.label}
-              className="glass rounded-xl p-2 border border-[rgba(255,255,255,0.08)] hover:border-[rgba(255,255,255,0.2)] text-white/40 hover:text-white/70 transition-all duration-200"
-              title={btn.label}
+              onClick={() => setShowComparison(true)}
+              className="flex items-center gap-1.5 glass rounded-xl px-3 py-2 border border-[rgba(255,255,255,0.12)] hover:border-[rgba(255,255,255,0.25)] text-white/60 hover:text-white/90 text-[11px] font-semibold transition-all duration-200"
+              title="Compare results"
             >
-              <btn.icon size={13} />
+              <BarChart2 size={12} />
+              Compare
             </button>
-          ))}
+          )}
+          {/* Enhancement J – share button */}
+          <button
+            onClick={shareSession}
+            className="hidden sm:flex glass rounded-xl p-2 border border-[rgba(255,255,255,0.08)] hover:border-[rgba(255,255,255,0.2)] text-white/40 hover:text-white/70 transition-all duration-200"
+            title="Copy share link"
+          >
+            <Share2 size={13} />
+          </button>
+          <button
+            onClick={exportSession}
+            className="glass rounded-xl p-2 border border-[rgba(255,255,255,0.08)] hover:border-[rgba(255,255,255,0.2)] text-white/40 hover:text-white/70 transition-all duration-200"
+            title="Export as Markdown"
+          >
+            <Download size={13} />
+          </button>
+          <button className="hidden sm:flex glass rounded-xl p-2 border border-[rgba(255,255,255,0.08)] hover:border-[rgba(255,255,255,0.2)] text-white/40 hover:text-white/70 transition-all duration-200" title="More">
+            <MoreHorizontal size={13} />
+          </button>
         </div>
       </div>
 
@@ -631,16 +1161,48 @@ export default function PlaygroundPage() {
       <div className="flex-1 flex gap-3 p-4 overflow-hidden min-h-0">
         {/* Chat panels */}
         <div className="flex flex-1 gap-3 min-w-0">
-          {panels.map((panel) => (
-            <PlaygroundPanel
+          {panels.length > 1 && (
+            <div className="flex md:hidden w-full absolute top-0 left-0 justify-center pointer-events-none">
+              <span className="text-[10px] text-white/25 bg-black/40 px-2 py-0.5 rounded-full">
+                {panels.length} panels · side-by-side on desktop
+              </span>
+            </div>
+          )}
+          {/* Enhancement K – drag-to-reorder wrappers */}
+          {panels.map((panel, idx) => (
+            <div
               key={panel.id}
-              panel={panel}
-              onUpdate={(u) => updatePanel(panel.id, u)}
-              onRemove={() => removePanel(panel.id)}
-              canRemove={panels.length > 1}
-              liveModels={liveModels}
-              backendLive={backendLive}
-            />
+              draggable
+              onDragStart={() => setDragIndex(idx)}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={() => {
+                if (dragIndex === null || dragIndex === idx) { setDragIndex(null); return; }
+                setPanels((ps) => {
+                  const arr = [...ps];
+                  [arr[dragIndex], arr[idx]] = [arr[idx], arr[dragIndex]];
+                  return arr;
+                });
+                setDragIndex(null);
+              }}
+              onDragEnd={() => setDragIndex(null)}
+              className={cn(
+                "flex-1 min-w-0 flex transition-opacity duration-150",
+                idx > 0 ? "hidden md:flex" : "",
+                dragIndex === idx && "opacity-40",
+                dragIndex !== null && dragIndex !== idx && "ring-2 ring-white/20 rounded-2xl"
+              )}
+            >
+              <PlaygroundPanel
+                panel={panel}
+                onUpdate={(u) => updatePanel(panel.id, u)}
+                onRemove={() => removePanel(panel.id)}
+                canRemove={panels.length > 1}
+                liveModels={liveModels}
+                backendLive={backendLive}
+                onBranch={handleBranch}
+                className="flex-1"
+              />
+            </div>
           ))}
         </div>
 
@@ -659,6 +1221,68 @@ export default function PlaygroundPage() {
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
             />
+          </div>
+        )}
+
+        {/* Prompts sidebar */}
+        {activeTab === "prompts" && (
+          <div className="w-72 glass rounded-2xl border border-[rgba(255,255,255,0.08)] flex flex-col shrink-0 animate-slide-in-right">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-[rgba(255,255,255,0.06)]">
+              <span className="text-[12px] font-semibold text-white/70">Prompt Library</span>
+              <button onClick={() => setActiveTab("chat")} className="text-white/30 hover:text-white/70">
+                <X size={13} />
+              </button>
+            </div>
+            <div className="px-3 py-2 border-b border-[rgba(255,255,255,0.05)]">
+              <div className="relative">
+                <Search size={11} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-white/30" />
+                <input
+                  value={promptSearch}
+                  onChange={(e) => setPromptSearch(e.target.value)}
+                  placeholder="Search prompts..."
+                  className="w-full bg-white/5 rounded-lg pl-7 pr-3 py-2 text-[11px] text-white/70 placeholder-white/25 outline-none border border-[rgba(255,255,255,0.08)] focus:border-[rgba(255,255,255,0.2)]"
+                />
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto">
+              {MOCK_PROMPTS.filter((p) => {
+                const q = promptSearch.toLowerCase();
+                return !q || p.title.toLowerCase().includes(q) || p.body.toLowerCase().includes(q);
+              }).map((p) => {
+                // Enhancement I – variable count badge
+                const varCount = (p.body.match(/\{(\w+)\}/g) ?? []).length;
+                return (
+                  <div key={p.id} className="px-4 py-3 border-b border-[rgba(255,255,255,0.04)] hover:bg-[rgba(255,255,255,0.04)] transition-colors group">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[12px] font-semibold text-white/80 truncate">{p.title}</div>
+                        <div className="flex items-center gap-1.5 mt-1">
+                          <span className="text-[9px] font-semibold text-white/35 border border-white/10 rounded-full px-1.5 py-0.5">{p.category}</span>
+                          {varCount > 0 && (
+                            <span className="text-[9px] font-semibold text-amber-400/70 border border-amber-400/20 rounded-full px-1.5 py-0.5 bg-amber-400/5">
+                              {varCount} var{varCount !== 1 ? "s" : ""}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[10px] text-white/35 mt-1.5 line-clamp-2 leading-relaxed">{p.body.slice(0, 80)}</p>
+                      </div>
+                      <button
+                        onClick={() => {
+                          injectPromptWithVars(p.body);
+                          setActiveTab("chat");
+                          if (!p.body.match(/\{(\w+)\}/g)) {
+                            toast.toast("Prompt loaded", "success");
+                          }
+                        }}
+                        className="shrink-0 glass rounded-lg px-2 py-1.5 text-[10px] font-semibold border border-[rgba(255,255,255,0.12)] text-white/60 hover:text-white hover:border-[rgba(255,255,255,0.25)] transition-all duration-200 opacity-0 group-hover:opacity-100"
+                      >
+                        Insert
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -699,6 +1323,21 @@ export default function PlaygroundPage() {
         )}
       </div>
 
+      {showComparison && (
+        <ComparisonModal panels={panels} onClose={() => setShowComparison(false)} />
+      )}
+
+      {/* Enhancement I – variable fill modal */}
+      {showVarModal && (
+        <VariableFillModal
+          vars={detectedVars}
+          values={varValues}
+          onChange={(key, val) => setVarValues((v) => ({ ...v, [key]: val }))}
+          onInsert={handleVarInsert}
+          onClose={() => setShowVarModal(false)}
+        />
+      )}
+
       {/* Input area */}
       <div className="px-4 pb-4 shrink-0">
         <div className="glass-heavy rounded-2xl border border-[rgba(255,255,255,0.12)] overflow-hidden">
@@ -724,15 +1363,43 @@ export default function PlaygroundPage() {
             </div>
           </div>
 
-          {/* Textarea */}
+          {/* Enhancement C – image thumbnail preview */}
+          {attachedImage && (
+            <div className="px-4 pt-2 flex items-center gap-2">
+              <div className="relative">
+                <img
+                  src={attachedImage}
+                  alt="attachment"
+                  className="w-16 h-16 rounded-xl object-cover border border-white/15"
+                />
+                <button
+                  onClick={() => setAttachedImage(null)}
+                  className="absolute -top-1.5 -right-1.5 w-5 h-5 bg-black/80 rounded-full flex items-center justify-center text-white/70 hover:text-white border border-white/20 transition-colors"
+                >
+                  <X size={9} />
+                </button>
+              </div>
+              <span className="text-[10px] text-white/35">Image attached</span>
+            </div>
+          )}
+
+          {/* Textarea row */}
           <div className="flex items-end gap-3 px-4 py-3">
+            {/* Enhancement C – paperclip button */}
+            <button
+              onClick={() => fileInputRef.current?.click()}
+              className="glass rounded-xl p-2.5 border border-[rgba(255,255,255,0.08)] text-white/35 hover:text-white/70 hover:border-[rgba(255,255,255,0.2)] transition-all duration-200 shrink-0"
+              title="Attach image"
+            >
+              <Paperclip size={14} />
+            </button>
             <textarea
               ref={textareaRef}
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               onKeyDown={handleKeyDown}
               rows={2}
-              placeholder="Enter your prompt... (Shift+Enter for new line)"
+              placeholder="Enter your prompt… (Shift+Enter for new line)"
               className="flex-1 bg-transparent text-[13px] text-white/85 placeholder-white/20 outline-none resize-none leading-relaxed font-medium"
             />
             {sending ? (
@@ -746,10 +1413,10 @@ export default function PlaygroundPage() {
             ) : (
               <button
                 onClick={sendMessage}
-                disabled={!prompt.trim()}
+                disabled={!prompt.trim() && !attachedImage}
                 className={cn(
                   "glass-md rounded-xl p-3 border transition-all duration-200 flex items-center justify-center",
-                  prompt.trim()
+                  (prompt.trim() || attachedImage)
                     ? "border-[rgba(255,255,255,0.25)] hover:bg-white/15 hover:border-white/40 text-white"
                     : "border-[rgba(255,255,255,0.08)] text-white/25"
                 )}
@@ -759,6 +1426,14 @@ export default function PlaygroundPage() {
             )}
           </div>
         </div>
+        {/* Enhancement C – hidden file input */}
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={handleImageSelect}
+        />
       </div>
     </div>
   );
