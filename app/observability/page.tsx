@@ -24,20 +24,35 @@ import {
   TrendingUp,
   TrendingDown,
 } from "lucide-react";
+import { InfoTip } from "@/components/ui/Tooltip";
 import { TRACES as MOCK_TRACES, LATENCY_DATA, TOKEN_DATA, COST_DATA } from "@/lib/mock-data";
 import { getTraces, getTraceSummary, getTraceTimeseries, type TraceOut, type TraceSummary, type TimeseriesPoint } from "@/lib/api-client";
 import { useState, useEffect } from "react";
 
-const CUSTOM_TOOLTIP_STYLE = {
-  background: "rgba(10,10,10,0.92)",
-  backdropFilter: "blur(20px)",
-  border: "1px solid rgba(255,255,255,0.1)",
-  borderRadius: "12px",
-  color: "rgba(255,255,255,0.8)",
-  fontSize: "11px",
-  fontFamily: "var(--font-montserrat)",
-  padding: "10px 14px",
-};
+const MODEL_COST_DATA = [
+  { model: "claude-3-5-sonnet", cost: 2.41 },
+  { model: "gpt-4o", cost: 1.87 },
+  { model: "claude-3-haiku", cost: 0.92 },
+  { model: "gpt-3.5-turbo", cost: 0.34 },
+  { model: "llama3:8b", cost: 0.00 },
+];
+const maxCost = Math.max(...MODEL_COST_DATA.map((m) => m.cost));
+
+function getTooltipStyle(): React.CSSProperties {
+  const isLight =
+    typeof document !== "undefined" &&
+    document.documentElement.getAttribute("data-theme") === "light";
+  return {
+    background: isLight ? "rgba(255,255,255,0.97)" : "rgba(10,10,10,0.92)",
+    backdropFilter: "blur(20px)",
+    border: isLight ? "1px solid rgba(0,0,0,0.1)" : "1px solid rgba(255,255,255,0.1)",
+    borderRadius: "12px",
+    color: isLight ? "#0a0a0a" : "rgba(255,255,255,0.8)",
+    fontSize: "11px",
+    fontFamily: "var(--font-montserrat)",
+    padding: "10px 14px",
+  };
+}
 
 export default function ObservabilityPage() {
   const [summary, setSummary] = useState<TraceSummary | null>(null);
@@ -88,7 +103,7 @@ export default function ObservabilityPage() {
       </div>
 
       {/* Summary tiles */}
-      <div className="grid grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
         {summaryStats.map((s) => (
           <div
             key={s.label}
@@ -122,7 +137,7 @@ export default function ObservabilityPage() {
       </div>
 
       {/* Charts row 1 */}
-      <div className="grid grid-cols-3 gap-5">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
         {/* Latency over time */}
         <div className="col-span-2 glass rounded-2xl p-5 border border-[rgba(255,255,255,0.08)] animate-slide-up">
           <div className="flex items-center justify-between mb-5">
@@ -130,8 +145,9 @@ export default function ObservabilityPage() {
               <div className="text-[13px] font-semibold text-white tracking-wide">
                 Response Latency
               </div>
-              <div className="text-[10px] text-white/35 mt-0.5">
+              <div className="flex items-center gap-1 text-[10px] text-white/35 mt-0.5">
                 p50 latency per hour
+                <InfoTip tip="p50 (50th percentile) means half of all requests completed faster than this value. It represents the typical latency users experience." />
               </div>
             </div>
             <div className="flex items-center gap-4 text-[10px] text-white/40">
@@ -163,7 +179,7 @@ export default function ObservabilityPage() {
                 tickLine={false}
                 tickFormatter={(v) => `${v}ms`}
               />
-              <Tooltip contentStyle={CUSTOM_TOOLTIP_STYLE} />
+              <Tooltip contentStyle={getTooltipStyle()} />
               {timeseries ? (
                 <Line type="monotone" dataKey="latency" stroke="rgba(255,255,255,0.85)" strokeWidth={2} dot={false} name="Latency (ms)" />
               ) : (
@@ -179,8 +195,9 @@ export default function ObservabilityPage() {
 
         {/* Cost breakdown donut */}
         <div className="glass rounded-2xl p-5 border border-[rgba(255,255,255,0.08)] animate-slide-up">
-          <div className="text-[13px] font-semibold text-white tracking-wide mb-1">
+          <div className="flex items-center gap-2 text-[13px] font-semibold text-white tracking-wide mb-1">
             Cost Breakdown
+            <InfoTip tip="Shows how your LLM spend is distributed across providers. Costs are calculated from input and output token counts multiplied by each provider's per-token rate." />
           </div>
           <div className="text-[10px] text-white/35 mb-4">By provider</div>
           <ResponsiveContainer width="100%" height={140}>
@@ -199,7 +216,7 @@ export default function ObservabilityPage() {
                 ))}
               </Pie>
               <Tooltip
-                contentStyle={CUSTOM_TOOLTIP_STYLE}
+                contentStyle={getTooltipStyle()}
                 formatter={(v) => [`$${Number(v).toFixed(2)}`, "Cost"]}
               />
             </PieChart>
@@ -252,7 +269,7 @@ export default function ObservabilityPage() {
               }
             />
             <Tooltip
-              contentStyle={CUSTOM_TOOLTIP_STYLE}
+              contentStyle={getTooltipStyle()}
               formatter={(v) =>
                 Number(v) >= 1000 ? `${(Number(v) / 1000).toFixed(1)}K` : String(v)
               }
@@ -279,8 +296,28 @@ export default function ObservabilityPage() {
         </div>
       </div>
 
+      {/* Cost by Model */}
+      <div className="glass rounded-2xl p-5 border border-[rgba(255,255,255,0.08)] animate-slide-up">
+        <div className="text-[13px] font-semibold text-white tracking-wide mb-1">Cost by Model</div>
+        <div className="text-[10px] text-white/35 mb-4">Top 5 models by spend</div>
+        {MODEL_COST_DATA.map((m) => (
+          <div key={m.model} className="flex items-center gap-3 mb-3 last:mb-0">
+            <span className="text-[10px] text-white/50 w-36 truncate shrink-0">{m.model}</span>
+            <div className="flex-1 h-2 bg-white/5 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-white/50 rounded-full transition-all duration-700"
+                style={{ width: `${maxCost > 0 ? (m.cost / maxCost) * 100 : 0}%` }}
+              />
+            </div>
+            <span className="text-[10px] font-mono text-white/60 w-14 text-right shrink-0">
+              ${m.cost.toFixed(3)}
+            </span>
+          </div>
+        ))}
+      </div>
+
       {/* Trace table */}
-      <div className="glass rounded-2xl border border-[rgba(255,255,255,0.08)] animate-slide-up">
+      <div className="glass rounded-2xl border border-[rgba(255,255,255,0.08)] animate-slide-up overflow-x-auto">
         <div className="flex items-center justify-between px-5 py-4 border-b border-[rgba(255,255,255,0.06)]">
           <div>
             <div className="text-[13px] font-semibold text-white tracking-wide">
@@ -298,20 +335,20 @@ export default function ObservabilityPage() {
           <thead>
             <tr className="border-b border-[rgba(255,255,255,0.04)]">
               {[
-                "Timestamp",
-                "Model",
-                "Prompt Preview",
-                "Latency",
-                "Tokens",
-                "Cost",
-                "Rating",
-                "",
+                { label: "Timestamp", cls: "" },
+                { label: "Model", cls: "" },
+                { label: "Prompt Preview", cls: "hidden sm:table-cell" },
+                { label: "Latency", cls: "" },
+                { label: "Tokens", cls: "" },
+                { label: "Cost", cls: "" },
+                { label: "Rating", cls: "hidden sm:table-cell" },
+                { label: "", cls: "" },
               ].map((h) => (
                 <th
-                  key={h}
-                  className="px-5 py-3 text-left text-[10px] font-semibold text-white/25 tracking-widest uppercase"
+                  key={h.label}
+                  className={`px-5 py-3 text-left text-[10px] font-semibold text-white/25 tracking-widest uppercase ${h.cls}`}
                 >
-                  {h}
+                  {h.label}
                 </th>
               ))}
             </tr>
@@ -343,7 +380,7 @@ export default function ObservabilityPage() {
                     {model}
                   </span>
                 </td>
-                <td className="px-5 py-3.5 max-w-[220px]">
+                <td className="px-5 py-3.5 max-w-[220px] hidden sm:table-cell">
                   <p className="text-[11px] text-white/50 truncate">{prompt}</p>
                 </td>
                 <td className="px-5 py-3.5 text-[11px] font-mono text-white/60">
@@ -355,7 +392,7 @@ export default function ObservabilityPage() {
                 <td className="px-5 py-3.5 text-[11px] font-mono text-white/60">
                   ${cost.toFixed(4)}
                 </td>
-                <td className="px-5 py-3.5">
+                <td className="px-5 py-3.5 hidden sm:table-cell">
                   <div className="flex items-center gap-0.5">
                     {Array.from({ length: 5 }).map((_, j) => (
                       <div key={j} className={`w-1.5 h-1.5 rounded-full ${j < rating ? "bg-white/65" : "bg-white/10"}`} />
