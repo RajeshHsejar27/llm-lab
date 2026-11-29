@@ -17,17 +17,144 @@
   --text-60: rgba(255, 255, 255, 0.6);
   --text-40: rgba(255, 255, 255, 0.4);
   --text-20: rgba(255, 255, 255, 0.2);
+  /* Appearance customisation — overridden by settings page via JS */
+  --accent: #ffffff;
+  --accent-muted: rgba(255, 255, 255, 0.2);
+  --base-font-size: 14px;
+  --glass-blur: 16px;
+  --glass-bg: rgba(255, 255, 255, 0.06);
 }
 
 html,
 body {
-  background: #000000;
-  color: #ffffff;
+  background: var(--bg);
+  color: var(--text);
   font-family: var(--font-montserrat), sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overflow-x: hidden;
 }
+
+/* ─── Light theme ───────────────────────────────────────────── */
+[data-theme="light"] {
+  --bg: #f5f5f5;
+  --glass: rgba(0, 0, 0, 0.03);
+  --glass-md: rgba(0, 0, 0, 0.06);
+  --glass-heavy: rgba(0, 0, 0, 0.10);
+  --border: rgba(0, 0, 0, 0.10);
+  --border-hover: rgba(0, 0, 0, 0.22);
+  --text: #0a0a0a;
+  --text-60: rgba(0, 0, 0, 0.60);
+  --text-40: rgba(0, 0, 0, 0.40);
+  --text-20: rgba(0, 0, 0, 0.20);
+  --accent: #0a0a0a;
+  --accent-muted: rgba(0, 0, 0, 0.10);
+  --glass-bg: rgba(0, 0, 0, 0.04);
+  color-scheme: light;
+}
+
+[data-theme="light"] body { background: #f5f5f5; color: #0a0a0a; }
+
+/* ── Override ALL hardcoded text-white/* utilities ── */
+[data-theme="light"] .text-white            { color: #0a0a0a !important; }
+[data-theme="light"] [class*="text-white\/"] { color: rgba(0,0,0,var(--tw-text-opacity,1)) !important; }
+
+/* Fine-grained opacity remaps */
+[data-theme="light"] .text-white\/90  { color: rgba(0,0,0,0.90) !important; }
+[data-theme="light"] .text-white\/80  { color: rgba(0,0,0,0.80) !important; }
+[data-theme="light"] .text-white\/70  { color: rgba(0,0,0,0.70) !important; }
+[data-theme="light"] .text-white\/60  { color: rgba(0,0,0,0.60) !important; }
+[data-theme="light"] .text-white\/55  { color: rgba(0,0,0,0.55) !important; }
+[data-theme="light"] .text-white\/50  { color: rgba(0,0,0,0.50) !important; }
+[data-theme="light"] .text-white\/45  { color: rgba(0,0,0,0.45) !important; }
+[data-theme="light"] .text-white\/40  { color: rgba(0,0,0,0.40) !important; }
+[data-theme="light"] .text-white\/35  { color: rgba(0,0,0,0.35) !important; }
+[data-theme="light"] .text-white\/30  { color: rgba(0,0,0,0.30) !important; }
+[data-theme="light"] .text-white\/25  { color: rgba(0,0,0,0.25) !important; }
+[data-theme="light"] .text-white\/20  { color: rgba(0,0,0,0.20) !important; }
+[data-theme="light"] .text-white\/15  { color: rgba(0,0,0,0.15) !important; }
+[data-theme="light"] .text-white\/10  { color: rgba(0,0,0,0.10) !important; }
+
+/* ── Override hardcoded bg-white/* backgrounds ── */
+[data-theme="light"] .bg-white\/3   { background-color: rgba(0,0,0,0.02) !important; }
+[data-theme="light"] .bg-white\/5   { background-color: rgba(0,0,0,0.04) !important; }
+[data-theme="light"] .bg-white\/8   { background-color: rgba(0,0,0,0.06) !important; }
+[data-theme="light"] .bg-white\/10  { background-color: rgba(0,0,0,0.08) !important; }
+[data-theme="light"] .bg-white\/15  { background-color: rgba(0,0,0,0.10) !important; }
+[data-theme="light"] .bg-white\/20  { background-color: rgba(0,0,0,0.14) !important; }
+
+/* bg-black used by sidebar / topbar */
+[data-theme="light"] .bg-black { background-color: #f5f5f5 !important; }
+
+/* ── Override hardcoded border-white/* ── */
+[data-theme="light"] [class*="border-white\/"] { border-color: rgba(0,0,0,var(--tw-border-opacity,0.10)) !important; }
+[data-theme="light"] .border-white\/5   { border-color: rgba(0,0,0,0.05) !important; }
+[data-theme="light"] .border-white\/8   { border-color: rgba(0,0,0,0.08) !important; }
+[data-theme="light"] .border-white\/10  { border-color: rgba(0,0,0,0.10) !important; }
+[data-theme="light"] .border-white\/12  { border-color: rgba(0,0,0,0.12) !important; }
+[data-theme="light"] .border-white\/15  { border-color: rgba(0,0,0,0.15) !important; }
+[data-theme="light"] .border-white\/18  { border-color: rgba(0,0,0,0.18) !important; }
+[data-theme="light"] .border-white\/20  { border-color: rgba(0,0,0,0.20) !important; }
+[data-theme="light"] .border-white\/25  { border-color: rgba(0,0,0,0.25) !important; }
+[data-theme="light"] .border-white\/30  { border-color: rgba(0,0,0,0.30) !important; }
+[data-theme="light"] .border-white\/40  { border-color: rgba(0,0,0,0.40) !important; }
+
+/* ── Glass surfaces ── */
+[data-theme="light"] .glass {
+  background: rgba(255,255,255,0.80) !important;
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-color: rgba(0,0,0,0.08) !important;
+}
+[data-theme="light"] .glass-md {
+  background: rgba(255,255,255,0.90) !important;
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border-color: rgba(0,0,0,0.10) !important;
+}
+[data-theme="light"] .glass-heavy {
+  background: rgba(255,255,255,0.97) !important;
+  backdrop-filter: blur(40px);
+  -webkit-backdrop-filter: blur(40px);
+  border-color: rgba(0,0,0,0.14) !important;
+}
+
+/* ── Inline rgba border/bg patterns used in JSX ── */
+[data-theme="light"] [style*="rgba(255, 255, 255, 0.0"] { border-color: rgba(0,0,0,0.08) !important; }
+[data-theme="light"] [style*="rgba(255,255,255,0.0"]    { border-color: rgba(0,0,0,0.08) !important; }
+
+/* ── Grid background ── */
+[data-theme="light"] .grid-bg {
+  background-image:
+    linear-gradient(rgba(0,0,0,0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0,0,0,0.05) 1px, transparent 1px);
+  background-size: 60px 60px;
+}
+
+/* ── Scrollbar ── */
+[data-theme="light"] ::-webkit-scrollbar-thumb       { background: rgba(0,0,0,0.15); }
+[data-theme="light"] ::-webkit-scrollbar-thumb:hover { background: rgba(0,0,0,0.28); }
+
+/* ── Selection ── */
+[data-theme="light"] ::selection { background: rgba(0,0,0,0.12); color: #0a0a0a; }
+
+/* ── Misc ── */
+[data-theme="light"] .sidebar-overlay    { background: rgba(0,0,0,0.3); }
+[data-theme="light"] .streaming-cursor::after { color: rgba(0,0,0,0.6); }
+[data-theme="light"] .gradient-text {
+  background: linear-gradient(135deg, #0a0a0a 0%, rgba(0,0,0,0.6) 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+[data-theme="light"] .nav-item::before { background: #0a0a0a; }
+
+/* ── Input / select / textarea placeholder ── */
+[data-theme="light"] input::placeholder,
+[data-theme="light"] textarea::placeholder { color: rgba(0,0,0,0.35) !important; }
+[data-theme="light"] input,
+[data-theme="light"] textarea,
+[data-theme="light"] select { color: #0a0a0a !important; }
 
 /* ─── Scrollbar ─────────────────────────────────────────────── */
 ::-webkit-scrollbar {
@@ -256,12 +383,53 @@ body {
   transform: translateY(-50%) scaleY(0);
   width: 2px;
   height: 60%;
-  background: white;
+  background: var(--accent);
   border-radius: 0 2px 2px 0;
   transition: transform 0.2s ease;
 }
 .nav-item.active::before {
   transform: translateY(-50%) scaleY(1);
+}
+
+/* ─── Accent colour — applied to active/selected UI states ─── */
+
+/* Active nav item text + icon tinted by accent */
+.nav-item.active {
+  color: var(--accent) !important;
+  border-color: color-mix(in srgb, var(--accent) 25%, transparent) !important;
+  background: color-mix(in srgb, var(--accent) 8%, transparent) !important;
+}
+.nav-item.active svg {
+  color: var(--accent) !important;
+}
+
+/* Focus rings on inputs / buttons */
+input:focus,
+textarea:focus,
+select:focus {
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent) !important;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 15%, transparent);
+  outline: none;
+}
+
+/* Active pill / tab buttons — elements explicitly given data-accent="true" */
+[data-accent="true"] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent) !important;
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent) !important;
+  color: var(--accent) !important;
+}
+
+/* Accent-coloured progress bars */
+[data-accent-bar] {
+  background: var(--accent) !important;
+  opacity: 0.75;
+}
+
+/* ─── Toast light-mode overrides ───────────────────────────── */
+[data-theme="light"] .toast-item {
+  background: rgba(255, 255, 255, 0.9) !important;
+  border-color: rgba(0, 0, 0, 0.1) !important;
+  color: #0a0a0a !important;
 }
 
 /* ─── Grid background pattern ───────────────────────────────── */
@@ -272,4 +440,48 @@ body {
     ),
     linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
   background-size: 60px 60px;
+}
+
+/* ─── Tooltip ───────────────────────────────────────────────── */
+.tooltip-content {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease, visibility 0.15s ease;
+}
+.tooltip-trigger:hover .tooltip-content,
+.tooltip-trigger:focus-within .tooltip-content {
+  visibility: visible;
+  opacity: 1;
+}
+
+/* ─── Mobile sidebar overlay ────────────────────────────────── */
+.sidebar-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(4px);
+  z-index: 40;
+}
+
+/* ─── Responsive grid helpers ───────────────────────────────── */
+@media (max-width: 767px) {
+  .mobile-stack { flex-direction: column !important; }
+  .mobile-full { width: 100% !important; min-width: 0 !important; }
+  .mobile-hide, .hide-mobile { display: none !important; }
+  .mobile-p4 { padding: 1rem !important; }
+  .mobile-scroll-x { overflow-x: auto; }
+}
+
+/* ─── Light-mode Recharts overrides ─────────────────────────── */
+[data-theme="light"] .recharts-cartesian-axis-tick text {
+  fill: rgba(0,0,0,0.45) !important;
+}
+[data-theme="light"] .recharts-tooltip-wrapper .recharts-default-tooltip {
+  background: rgba(255,255,255,0.95) !important;
+  border-color: rgba(0,0,0,0.1) !important;
+  color: #0a0a0a !important;
+}
+[data-theme="light"] .recharts-legend-item-text {
+  color: rgba(0,0,0,0.60) !important;
 }
