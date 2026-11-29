@@ -472,3 +472,12 @@ export const BASE_MODELS_FOR_TRAINING = [
     compatible: true,
   },
 ];
+
+export const MOCK_PROMPTS = [
+  { id: "1", title: "Code Review", category: "Coding", body: "Review the following code for bugs, performance issues, and style improvements. Provide specific suggestions with examples:\n\n```\n{code}\n```" },
+  { id: "2", title: "Explain Like I'm 5", category: "Writing", body: "Explain the following concept in simple terms that a 5-year-old could understand: {topic}" },
+  { id: "3", title: "SQL Query Optimizer", category: "Coding", body: "Analyze this SQL query and suggest optimizations for better performance:\n\n```sql\n{query}\n```" },
+  { id: "4", title: "Marketing Copy", category: "Creative", body: "Write compelling marketing copy for the following product/service. Focus on benefits over features and include a clear call-to-action:\n\n{product_description}" },
+  { id: "5", title: "Meeting Summary", category: "Analysis", body: "Summarize the following meeting transcript into: 1) Key decisions made, 2) Action items with owners, 3) Open questions:\n\n{transcript}" },
+  { id: "6", title: "Bug Report Template", category: "Coding", body: "Based on this error, create a detailed bug report including: steps to reproduce, expected vs actual behavior, environment details, and potential root causes:\n\n{error}" },
+];
