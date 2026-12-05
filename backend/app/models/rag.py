@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import String, Integer, ForeignKey, DateTime, Text, BigInteger
+from sqlalchemy import String, Integer, ForeignKey, DateTime, Text, BigInteger, JSON
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from ..core.database import Base
 
@@ -36,3 +36,19 @@ class Document(Base):
     )
 
     knowledge_base: Mapped["KnowledgeBase"] = relationship(back_populates="documents")
+
+
+class DocumentChunk(Base):
+    __tablename__ = "rag_document_chunks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    document_id: Mapped[int] = mapped_column(ForeignKey("rag_documents.id", ondelete="CASCADE"), index=True)
+    page: Mapped[int | None] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(Text)
+
+
+class ChunkEmbedding(Base):
+    __tablename__ = "rag_chunk_embeddings"
+
+    chunk_id: Mapped[int] = mapped_column(ForeignKey("rag_document_chunks.id", ondelete="CASCADE"), primary_key=True)
+    vector: Mapped[list] = mapped_column(JSON, nullable=False)

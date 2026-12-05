@@ -1,65 +1,19 @@
 "use client";
+import {promptTransferKey} from "@/lib/api-client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
+import { useToast } from "@/components/ui/Toast";
 import {
   Brain, Plus, Upload, FileText, Search, Trash2, RefreshCw, Check,
   Database, ChevronRight, X, AlertTriangle, Loader, UploadCloud, CheckCircle2,
   Sparkles,
 } from "lucide-react";
 import {
-  getKnowledgeBases, createKnowledgeBase, deleteKnowledgeBase,
-  uploadDocument, deleteDocument, checkHealth,
+  getEmbeddingModels, updateKnowledgeBase, getKnowledgeBases, createKnowledgeBase, deleteKnowledgeBase,
+  uploadDocument, deleteDocument, getDocuments, searchDocuments, type ChunkResult,
   type KnowledgeBaseOut, type DocumentOut,
 } from "@/lib/api-client";
-
-interface ChunkResult {
-  rank: number;
-  score: number;
-  source: string;
-  page: number;
-  text: string;
-}
-
-// ─── Mock data ────────────────────────────────────────────────────────────────
-
-const MOCK_KBS: KnowledgeBaseOut[] = [
-  {
-    id: 1,
-    name: "Product Documentation",
-    description: "Internal product docs, FAQs, and user guides",
-    embedding_model: "text-embedding-3-small",
-    document_count: 3,
-    created_at: new Date(Date.now() - 86400000 * 5).toISOString(),
-  },
-  {
-    id: 2,
-    name: "Research Papers",
-    description: "ML and AI research papers for reference",
-    embedding_model: "nomic-embed-text",
-    document_count: 3,
-    created_at: new Date(Date.now() - 86400000 * 2).toISOString(),
-  },
-];
-
-const MOCK_DOCS: Record<number, DocumentOut[]> = {
-  1: [
-    { id: 1, filename: "user-guide.pdf", size_bytes: 245000, status: "ready", chunk_count: 48, error_message: null, created_at: new Date(Date.now() - 86400000 * 4).toISOString() },
-    { id: 2, filename: "faq.md", size_bytes: 12000, status: "ready", chunk_count: 12, error_message: null, created_at: new Date(Date.now() - 86400000 * 3).toISOString() },
-    { id: 3, filename: "release-notes.txt", size_bytes: 8500, status: "processing", chunk_count: null, error_message: null, created_at: new Date(Date.now() - 3600000).toISOString() },
-  ],
-  2: [
-    { id: 4, filename: "attention-is-all-you-need.pdf", size_bytes: 1200000, status: "ready", chunk_count: 156, error_message: null, created_at: new Date(Date.now() - 86400000).toISOString() },
-    { id: 5, filename: "gpt4-paper.pdf", size_bytes: 890000, status: "ready", chunk_count: 120, error_message: null, created_at: new Date(Date.now() - 86400000).toISOString() },
-    { id: 6, filename: "rlhf-survey.pdf", size_bytes: 340000, status: "failed", chunk_count: null, error_message: "Unsupported PDF version", created_at: new Date(Date.now() - 7200000).toISOString() },
-  ],
-};
-
-const EMBEDDING_MODELS = [
-  { value: "text-embedding-3-small", label: "text-embedding-3-small" },
-  { value: "text-embedding-3-large", label: "text-embedding-3-large" },
-  { value: "nomic-embed-text", label: "nomic-embed-text (local)" },
-];
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -97,10 +51,11 @@ function fileExtBadge(filename: string) {
 // ─── Upload Document Modal ────────────────────────────────────────────────────
 
 function UploadDocumentModal({
-  kbId, kbName, onClose, onUploaded,
+  kbId, kbName, embModel, onClose, onUploaded,
 }: {
   kbId: number;
   kbName: string;
+  embModel:string;
   onClose: () => void;
   onUploaded: (doc: DocumentOut) => void;
 }) {
@@ -108,11 +63,12 @@ function UploadDocumentModal({
   const [dragOver, setDragOver] = useState(false);
   const [chunkSize, setChunkSize] = useState(512);
   const [overlap, setOverlap] = useState(64);
-  const [embModel, setEmbModel] = useState("text-embedding-3-small");
+
   const [stage, setStage] = useState<"pick" | "uploading" | "done">("pick");
   const [progress, setProgress] = useState(0);
   const [stageLabel, setStageLabel] = useState("");
   const [chunkCount, setChunkCount] = useState(0);
+  const { toast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const estimatedChunks = file ? Math.max(1, Math.round(file.size / (chunkSize * 4))) : 0;
@@ -132,56 +88,23 @@ function UploadDocumentModal({
     if (!file) return;
     setStage("uploading");
 
-    const animate = (from: number, to: number, label: string, ms: number) =>
-      new Promise<void>((resolve) => {
-        setStageLabel(label);
-        const start = Date.now();
-        const tick = () => {
-          const elapsed = Date.now() - start;
-          const pct = Math.min(to, from + ((to - from) * elapsed) / ms);
-          setProgress(pct);
-          if (elapsed < ms) requestAnimationFrame(tick);
-          else { setProgress(to); resolve(); }
-        };
-        requestAnimationFrame(tick);
-      });
-
-    let backendLive = false;
-    try { backendLive = await checkHealth(); } catch { /* offline */ }
-
-    if (backendLive) {
-      try {
-        const doc = await uploadDocument(kbId, file);
-        setProgress(100);
-        setChunkCount(doc.chunk_count ?? estimatedChunks);
-        setStage("done");
-        onUploaded(doc);
-        return;
-      } catch { /* fall through to mock */ }
+    setStageLabel("Uploading document…");
+    try {
+      const document = await uploadDocument(kbId, file, chunkSize, overlap);
+      setChunkCount(document.chunk_count ?? 0);
+      setProgress(100);
+      setStage("done");
+      onUploaded(document);
+    } catch {
+      toast("Document upload failed", "error");
+      setStage("pick");
     }
-
-    await animate(0, 30, "Uploading file…", 1200);
-    await animate(30, 65, "Chunking document…", 1500);
-    await animate(65, 100, "Generating embeddings…", 2000);
-
-    const mockDoc: DocumentOut = {
-      id: Date.now(),
-      filename: file.name,
-      size_bytes: file.size,
-      status: "ready",
-      chunk_count: estimatedChunks,
-      error_message: null,
-      created_at: new Date().toISOString(),
-    };
-    setChunkCount(estimatedChunks);
-    setStage("done");
-    onUploaded(mockDoc);
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={stage === "uploading" ? undefined : onClose} />
-      <div className="relative w-full max-w-lg glass-heavy rounded-3xl border border-[rgba(255,255,255,0.12)] overflow-hidden animate-fade-in shadow-2xl">
+      <div className="surface relative w-full max-w-lg glass-heavy rounded-3xl border border-[rgba(255,255,255,0.12)] overflow-hidden animate-fade-in shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-[rgba(255,255,255,0.07)]">
           <div>
@@ -241,8 +164,8 @@ function UploadDocumentModal({
                 <div className="glass rounded-2xl border border-[rgba(255,255,255,0.08)] p-4 space-y-4">
                   <p className="text-[11px] font-semibold text-white/40 uppercase tracking-widest">Chunking Settings</p>
                   {[
-                    { label: "Chunk Size (tokens)", key: "chunkSize" as const, min: 256, max: 2048, step: 128, value: chunkSize, set: setChunkSize },
-                    { label: "Overlap (tokens)", key: "overlap" as const, min: 0, max: 256, step: 32, value: overlap, set: setOverlap },
+                    { label: "Chunk Size (words)", key: "chunkSize" as const, min: 256, max: 2048, step: 128, value: chunkSize, set: setChunkSize },
+                    { label: "Overlap (words)", key: "overlap" as const, min: 0, max: 256, step: 32, value: overlap, set: setOverlap },
                   ].map((s) => (
                     <div key={s.key} className="flex items-center gap-3">
                       <span className="text-[11px] text-white/50 w-36 shrink-0">{s.label}</span>
@@ -256,15 +179,7 @@ function UploadDocumentModal({
                   ))}
                   <div className="flex items-center gap-3">
                     <span className="text-[11px] text-white/50 w-36 shrink-0">Embedding Model</span>
-                    <select
-                      value={embModel}
-                      onChange={(e) => setEmbModel(e.target.value)}
-                      className="flex-1 glass rounded-xl px-3 py-1.5 text-[11px] text-white/70 border border-[rgba(255,255,255,0.1)] outline-none bg-transparent font-mono"
-                    >
-                      {EMBEDDING_MODELS.map((m) => (
-                        <option key={m.value} value={m.value} className="bg-black">{m.label}</option>
-                      ))}
-                    </select>
+                    <span>{embModel}</span>
                   </div>
                   <p className="text-[10px] text-white/30">~{estimatedChunks} chunks estimated</p>
                 </div>
@@ -310,7 +225,7 @@ function UploadDocumentModal({
               </div>
               <div>
                 <p className="text-[15px] font-bold text-white">Document indexed successfully</p>
-                <p className="text-[12px] text-white/45 mt-1">{chunkCount} chunks created · Ready for semantic search</p>
+                <p className="text-[12px] text-white/45 mt-1">{chunkCount} chunks created · Ready to search</p>
               </div>
               <button
                 onClick={onClose}
@@ -328,13 +243,16 @@ function UploadDocumentModal({
 
 // ─── Create KB Modal ──────────────────────────────────────────────────────────
 
-function CreateKBModal({ onClose, onSave }: {
+function CreateKBModal({ initial, onClose, onSave }: {
+  initial: KnowledgeBaseOut | null;
   onClose: () => void;
   onSave: (data: { name: string; description?: string; embedding_model: string }) => void;
 }) {
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [model, setModel] = useState("text-embedding-3-small");
+  const [name, setName] = useState(initial?.name ?? "");
+  const [description, setDescription] = useState(initial?.description ?? "");
+  const [model, setModel] = useState(initial?.embedding_model.startsWith("ollama:") ? initial.embedding_model : "keyword");
+  const [installed,setInstalled] = useState<string[]>([]);
+  useEffect(()=>{getEmbeddingModels().then(setInstalled).catch(()=>setInstalled([]));},[]);
   const [saving, setSaving] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -347,9 +265,9 @@ function CreateKBModal({ onClose, onSave }: {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative w-full max-w-md rounded-2xl border border-white/10 bg-white/5 backdrop-blur-2xl p-6 shadow-2xl animate-fade-in">
+      <div className="surface relative w-full max-w-md rounded-2xl border border-white/10 bg-white/5 backdrop-blur-2xl p-6 shadow-2xl animate-fade-in">
         <div className="flex items-center justify-between mb-6">
-          <h2 className="text-xl font-semibold text-white font-[Montserrat]">New Knowledge Base</h2>
+          <h2 className="text-xl font-semibold text-white font-[Montserrat]">{initial ? "Edit knowledge base" : "New knowledge base"}</h2>
           <button onClick={onClose} className="text-white/50 hover:text-white transition-colors">
             <X size={20} />
           </button>
@@ -377,8 +295,9 @@ function CreateKBModal({ onClose, onSave }: {
           </div>
           <div>
             <label className="block text-sm text-white/60 mb-1">Embedding Model</label>
+            <a href="/models/local" className="underline text-xs">Download an embedding model in Local Models</a>
             <div className="space-y-2">
-              {EMBEDDING_MODELS.map((m) => (
+              {[{value:"keyword",label:"Keyword search"},...installed.map(name=>({value:"ollama:"+name,label:name}))].map((m) => (
                 <label key={m.value} className="flex items-center gap-3 p-2.5 rounded-lg border border-white/8 hover:border-white/15 cursor-pointer transition-all">
                   <input
                     type="radio"
@@ -398,7 +317,7 @@ function CreateKBModal({ onClose, onSave }: {
               Cancel
             </button>
             <button type="submit" disabled={saving} className="flex-1 rounded-lg bg-white text-black py-2 text-sm font-semibold hover:bg-white/90 disabled:opacity-50 transition-all">
-              {saving ? "Creating…" : "Create"}
+              {saving ? "Saving…" : initial ? "Save and reindex" : "Create"}
             </button>
           </div>
         </form>
@@ -409,15 +328,8 @@ function CreateKBModal({ onClose, onSave }: {
 
 // ─── Query Panel ─────────────────────────────────────────────────────────────
 
-const MOCK_CHUNK_TEXTS = [
-  "The transformer architecture relies on self-attention mechanisms that allow the model to weigh the importance of different tokens when generating each output token. This enables parallel processing and captures long-range dependencies effectively.",
-  "Fine-tuning a pre-trained model on domain-specific data can significantly improve performance on specialised tasks while requiring substantially less compute than training from scratch on the same dataset.",
-  "Retrieval-augmented generation (RAG) combines the parametric knowledge of language models with non-parametric retrieval from external knowledge sources, enabling more accurate and up-to-date responses.",
-  "The attention mechanism computes query, key, and value projections for each token, enabling the model to attend to the most relevant parts of the context when producing each output token.",
-  "Embedding models convert text into dense vector representations that capture semantic meaning, enabling similarity search across large document collections using cosine or dot-product distance metrics.",
-];
-
 function QueryPanel({ kb, docs }: { kb: KnowledgeBaseOut; docs: DocumentOut[] }) {
+  const { toast } = useToast();
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [topK, setTopK] = useState(5);
@@ -433,23 +345,20 @@ function QueryPanel({ kb, docs }: { kb: KnowledgeBaseOut; docs: DocumentOut[] })
     if (!query.trim() || !hasIndexed) return;
     setSearching(true);
     setResults(null);
-    await new Promise((r) => setTimeout(r, 800));
-    const raw: ChunkResult[] = Array.from({ length: Math.min(topK, 5) }, (_, i) => ({
-      rank: i + 1,
-      score: parseFloat((0.95 - i * 0.08).toFixed(2)),
-      source: indexedDocs[i % indexedDocs.length].filename,
-      page: Math.floor(Math.random() * 20) + 1,
-      text: MOCK_CHUNK_TEXTS[i % MOCK_CHUNK_TEXTS.length],
-    }));
-    setResults(raw.filter((r) => r.score >= threshold));
-    setSearching(false);
+    try {
+      setResults(await searchDocuments(kb.id, query, topK, threshold));
+    } catch {
+      toast("Document search failed", "error");
+    } finally {
+      setSearching(false);
+    }
   }
 
   function sendToPlayground() {
     if (!results?.length) return;
     const context = results.map((r, i) => `[Source ${i + 1}: ${r.source}]\n${r.text}`).join("\n\n---\n\n");
     const content = `You are a helpful assistant. Use the following retrieved context to answer questions:\n\n${context}`;
-    sessionStorage.setItem("llmlab_inject_prompt", JSON.stringify({ title: `${kb.name} context`, content }));
+    sessionStorage.setItem(promptTransferKey(), JSON.stringify({ title: `${kb.name} context`, content }));
     router.push("/playground");
   }
 
@@ -474,7 +383,7 @@ function QueryPanel({ kb, docs }: { kb: KnowledgeBaseOut; docs: DocumentOut[] })
       <div className="glass rounded-2xl border border-[rgba(255,255,255,0.08)] p-4 space-y-4">
         <div>
           <p className="text-[10px] font-semibold text-white/30 uppercase tracking-widest mb-1">Query Knowledge Base</p>
-          <p className="text-[11px] text-white/40">Search &ldquo;{kb.name}&rdquo; with natural language</p>
+          <p className="text-[11px] text-white/40">Search &ldquo;{kb.name}&rdquo; using {kb.embedding_model.startsWith("ollama:") ? kb.embedding_model.slice(7) : "keyword search"}</p>
         </div>
         <div className="flex gap-2">
           <input
@@ -535,7 +444,7 @@ function QueryPanel({ kb, docs }: { kb: KnowledgeBaseOut; docs: DocumentOut[] })
           {results.length === 0 ? (
             <div className="text-center py-8 text-white/30">
               <p className="text-[13px]">No chunks matched above the threshold</p>
-              <p className="text-[11px] mt-1">Try lowering the similarity threshold or rephrasing your query</p>
+              <p className="text-[11px] mt-1">Try lowering the term-match threshold or rephrasing your query</p>
             </div>
           ) : (
             <>
@@ -547,7 +456,7 @@ function QueryPanel({ kb, docs }: { kb: KnowledgeBaseOut; docs: DocumentOut[] })
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-[10px] font-bold text-white/50 glass rounded-md px-2 py-0.5 border border-white/10">#{r.rank}</span>
                       <span className={`text-[10px] font-bold rounded-md px-2 py-0.5 border ${scoreColor(r.score)}`}>score: {r.score}</span>
-                      <span className="text-[10px] text-white/40 glass rounded-md px-2 py-0.5 border border-white/8 font-mono ml-auto">{r.source} · p{r.page}</span>
+                      <span className="text-[10px] text-white/40 glass rounded-md px-2 py-0.5 border border-white/8 font-mono ml-auto">{r.source}{r.page && ` · p${r.page}`}</span>
                     </div>
                     <p className="text-[12px] text-white/70 leading-relaxed">
                       {isExpanded ? r.text : `${r.text.slice(0, 200)}${r.text.length > 200 ? "…" : ""}`}
@@ -589,10 +498,12 @@ function QueryPanel({ kb, docs }: { kb: KnowledgeBaseOut; docs: DocumentOut[] })
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 export default function RAGPage() {
+  const { toast } = useToast();
   const [kbs, setKbs] = useState<KnowledgeBaseOut[]>([]);
   const [docs, setDocs] = useState<Record<number, DocumentOut[]>>({});
   const [selectedKb, setSelectedKb] = useState<KnowledgeBaseOut | null>(null);
   const [loading, setLoading] = useState(true);
+  const [editing,setEditing] = useState<KnowledgeBaseOut | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [activeKbIds, setActiveKbIds] = useState<Set<number>>(new Set());
@@ -606,34 +517,35 @@ export default function RAGPage() {
         if (data.length > 0) setSelectedKb(data[0]);
       })
       .catch(() => {
-        setKbs(MOCK_KBS);
-        setDocs(MOCK_DOCS);
-        setSelectedKb(MOCK_KBS[0]);
+        toast("Could not load knowledge bases", "error");
       })
       .finally(() => setLoading(false));
   }, []);
 
+  const selectedId = selectedKb?.id;
+  useEffect(() => {
+    if (!selectedId) return;
+    let active = true;
+    getDocuments(selectedId).then(items => {
+      if (active) setDocs(prev => ({ ...prev, [selectedId]: items }));
+    }).catch(() => { if (active) toast("Could not load documents", "error"); });
+    return () => { active = false; };
+  }, [selectedId, toast]);
+
   async function handleCreateKB(data: { name: string; description?: string; embedding_model: string }) {
     try {
-      const kb = await createKnowledgeBase(data);
-      setKbs((prev) => [kb, ...prev]);
+      const kb = editing ? await updateKnowledgeBase(editing.id,data) : await createKnowledgeBase(data);
+      setKbs(prev => [kb,...prev.filter(k=>k.id!==kb.id)]);
       setSelectedKb(kb);
-    } catch {
-      const mock: KnowledgeBaseOut = {
-        id: Date.now(),
-        ...data,
-        description: data.description ?? null,
-        document_count: 0,
-        created_at: new Date().toISOString(),
-      };
-      setKbs((prev) => [mock, ...prev]);
-      setSelectedKb(mock);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not save knowledge base", "error");
+      return;
     }
     setShowCreateModal(false);
   }
 
   async function handleDeleteKB(kb: KnowledgeBaseOut) {
-    try { await deleteKnowledgeBase(kb.id); } catch { /* ignore */ }
+    try { await deleteKnowledgeBase(kb.id); } catch { toast("Deletion failed", "error"); return; }
     setKbs((prev) => prev.filter((k) => k.id !== kb.id));
     if (selectedKb?.id === kb.id) setSelectedKb(kbs.find((k) => k.id !== kb.id) ?? null);
   }
@@ -650,7 +562,7 @@ export default function RAGPage() {
 
   async function handleDeleteDoc(doc: DocumentOut) {
     if (!selectedKb) return;
-    try { await deleteDocument(selectedKb.id, doc.id); } catch { /* ignore */ }
+    try { await deleteDocument(selectedKb.id, doc.id); } catch { toast("Deletion failed", "error"); return; }
     setDocs((prev) => ({
       ...prev,
       [selectedKb.id]: (prev[selectedKb.id] ?? []).filter((d) => d.id !== doc.id),
@@ -691,12 +603,13 @@ export default function RAGPage() {
               />
             </div>
             <button
-              onClick={() => setShowCreateModal(true)}
+              onClick={() => {setEditing(null);setShowCreateModal(true);}}
               className="flex items-center gap-1.5 rounded-xl bg-white text-black px-3 py-2 text-xs font-semibold hover:bg-white/90 transition-all"
             >
               <Plus size={13} />
               New
             </button>
+            {selectedKb && <button className="glass rounded-xl px-3" onClick={()=>{setEditing(selectedKb);setShowCreateModal(true);}}>Edit</button>}
           </div>
 
           <div className="flex-1 overflow-y-auto space-y-2 pr-1">
@@ -738,7 +651,7 @@ export default function RAGPage() {
                     </div>
                   </div>
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[10px] text-white/40 border border-white/10 rounded-full px-2 py-0.5 font-mono">{kb.embedding_model}</span>
+                    <span className="text-[10px] text-white/40 border border-white/10 rounded-full px-2 py-0.5 font-mono">{kb.embedding_model.startsWith("ollama:") ? kb.embedding_model.slice(7) : "Keyword search"}</span>
                     <span className="text-[10px] text-white/30">{kb.document_count} docs</span>
                   </div>
                   <p className="text-[10px] text-white/25 mt-1.5 line-clamp-1">{kb.description ?? "No description"}</p>
@@ -813,7 +726,7 @@ export default function RAGPage() {
 
               {/* Document list / Query panel */}
               {detailTab === "query" ? (
-                <QueryPanel kb={selectedKb} docs={selectedDocs} />
+                <QueryPanel key={selectedKb.id} kb={selectedKb} docs={selectedDocs} />
               ) : (
                 <div className="flex-1 overflow-y-auto p-4 space-y-2">
                 {selectedDocs.length === 0 ? (
@@ -878,13 +791,13 @@ export default function RAGPage() {
       </div>
 
       {showCreateModal && (
-        <CreateKBModal onClose={() => setShowCreateModal(false)} onSave={handleCreateKB} />
+        <CreateKBModal initial={editing} onClose={() => setShowCreateModal(false)} onSave={handleCreateKB} />
       )}
 
       {showUploadModal && selectedKb && (
         <UploadDocumentModal
           kbId={selectedKb.id}
-          kbName={selectedKb.name}
+          kbName={selectedKb.name} embModel={selectedKb.embedding_model.startsWith("ollama:") ? selectedKb.embedding_model : "Keyword search"}
           onClose={() => setShowUploadModal(false)}
           onUploaded={handleUploaded}
         />

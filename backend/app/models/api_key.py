@@ -21,3 +21,10 @@ class ApiKey(Base):
 
     user: Mapped["User"] = relationship(back_populates="api_keys")  # noqa: F821
     provider: Mapped["Provider"] = relationship(back_populates="api_keys")  # noqa: F821
+
+
+async def key_expired(key, db):
+    from .user import KeyLifetime
+    from datetime import timedelta
+    policy = await db.get(KeyLifetime, key.user_id)
+    return bool(policy and policy.days and datetime.now(timezone.utc) >= key.created_at + timedelta(days=policy.days))

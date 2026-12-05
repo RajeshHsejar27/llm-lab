@@ -18,6 +18,7 @@ import {
   Activity,
   Search,
 } from "lucide-react";
+import { getCatalogueModels, getSessions } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 
 interface Command {
@@ -29,6 +30,7 @@ interface Command {
 }
 
 const COMMANDS: Command[] = [
+  { id: "favourites", label: "Go to Favourite Models", icon: Library, href: "/favourites" },
   { id: "dashboard",    label: "Go to Dashboard",       hint: "G D", icon: LayoutDashboard, href: "/" },
   { id: "playground",   label: "Go to Playground",      hint: "G P", icon: FlaskConical,    href: "/playground" },
   { id: "catalogue",    label: "Go to Catalogue",       hint: "G C", icon: Library,         href: "/catalogue" },
@@ -39,7 +41,7 @@ const COMMANDS: Command[] = [
   { id: "local",        label: "Go to Local Models",    hint: "G M", icon: HardDrive,       href: "/models/local" },
   { id: "help",         label: "Go to Help",            hint: "G H", icon: HelpCircle,      href: "/help" },
   { id: "settings",     label: "Go to Settings",        hint: "G ,", icon: Settings,        href: "/settings" },
-  { id: "new-session",  label: "New Playground Session",             icon: Plus,            href: "/playground" },
+  { id: "new-session",  label: "New Playground Session",             icon: Plus,            href: "/playground?new=1" },
   { id: "traces",       label: "View Traces",                        icon: Activity,        href: "/observability" },
 ];
 
@@ -57,8 +59,21 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
 
   useEffect(() => { setMounted(true); }, []);
 
+  const [entries, setEntries] = useState<Command[]>([]);
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    setEntries([]);
+    Promise.all([getCatalogueModels().catch(() => []), getSessions().catch(() => [])]).then(([models,sessions]) => {
+      if (active) setEntries([
+        ...sessions.map(s => ({id: "session"+s.id, label: s.name, hint:"Session", icon: FlaskConical, href: "/playground?id="+s.id})),
+        ...models.map(m => ({id:m.provider_slug+"::"+m.model_id,label:m.display_name+" · "+m.provider_slug,hint:m.model_id,icon:Library,href:"/catalogue?q="+encodeURIComponent(m.model_id)}))
+      ]);
+    });
+    return () => { active = false; };
+  }, [open]);
   const filtered = query.trim()
-    ? COMMANDS.filter((c) => c.label.toLowerCase().includes(query.toLowerCase()))
+    ? [...COMMANDS,...entries].filter(c => (c.label+" "+(c.hint ?? "")).toLowerCase().includes(query.trim().toLowerCase())).slice(0,80)
     : COMMANDS;
 
   useEffect(() => {
@@ -70,7 +85,8 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   }, [open]);
 
   const navigate = useCallback((cmd: Command) => {
-    router.push(cmd.href);
+    if (location.pathname === "/playground" && cmd.href.startsWith("/playground?")) window.location.assign(cmd.href);
+    else router.push(cmd.href);
     onClose();
   }, [router, onClose]);
 

@@ -1,22 +1,19 @@
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from jose import jwt, JWTError
-from passlib.context import CryptContext
+import bcrypt
 from cryptography.fernet import Fernet
 import base64
 from .config import get_settings
 
 settings = get_settings()
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-
-
 def verify_password(plain: str, hashed: str) -> bool:
-    return pwd_context.verify(plain, hashed)
+    return bcrypt.checkpw(plain.encode()[:72], hashed.encode())
 
 
 def hash_password(plain: str) -> str:
-    return pwd_context.hash(plain)
+    return bcrypt.hashpw(plain.encode(), bcrypt.gensalt()).decode()
 
 
 def create_access_token(subject: Any, expires_delta: timedelta | None = None) -> str:

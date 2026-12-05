@@ -3,7 +3,6 @@ import { Montserrat } from "next/font/google";
 import "./globals.css";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { TopBar } from "@/components/layout/TopBar";
-import { StarDustCursor } from "@/components/cursor/StarDust";
 import { AuthProvider } from "@/lib/auth-context";
 import { LayoutProvider } from "@/lib/layout-context";
 import { AppearanceInit } from "@/components/AppearanceInit";
@@ -40,7 +39,6 @@ export default function RootLayout({
               <OnboardingModal />
               <CommandPaletteWrapper />
               <ShortcutsModal />
-              <StarDustCursor />
               <div className="grid-bg fixed inset-0 pointer-events-none" />
               <Sidebar />
               <TopBar />

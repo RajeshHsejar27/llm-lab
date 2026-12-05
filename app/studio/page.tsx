@@ -20,11 +20,8 @@ import {
   ExternalLink,
   RefreshCw,
 } from "lucide-react";
+import {useAuth} from "@/lib/auth-context";
 import { InfoTip } from "@/components/ui/Tooltip";
-import {
-  BASE_MODELS_FOR_TRAINING,
-  FINE_TUNE_JOBS,
-} from "@/lib/mock-data";
 import { cn } from "@/lib/utils";
 import {
   LineChart,
@@ -44,6 +41,7 @@ import {
   checkHealth,
   type FineTuneJobOut,
 } from "@/lib/api-client";
+import { getInstalledModels, type OllamaTag } from "@/lib/api-client";
 import Link from "next/link";
 
 const STEPS = [
@@ -63,13 +61,13 @@ const CUSTOM_TOOLTIP = {
   fontFamily: "var(--font-montserrat)",
 };
 
-function StepIndicator({ currentStep, onClick }: { currentStep: number; onClick: (n: number) => void }) {
+function StepIndicator({ currentStep, allowed, onClick }: { currentStep: number; allowed: (n:number)=>boolean; onClick: (n: number) => void }) {
   return (
     <div className="flex items-center gap-0 mb-8">
       {STEPS.map((step, i) => (
         <div key={step.id} className="flex items-center">
           <button
-            onClick={() => onClick(step.id)}
+            disabled={!allowed(step.id)} onClick={() => onClick(step.id)}
             className={cn(
               "flex items-center gap-2 px-4 py-2.5 rounded-xl transition-all duration-200 text-[11px] font-semibold tracking-wide",
               step.id === currentStep
@@ -97,54 +95,14 @@ function StepIndicator({ currentStep, onClick }: { currentStep: number; onClick:
 
 // ─── Step 1: Base model ───────────────────────────────────────────────────────
 
-function Step1({ selected, onSelect }: { selected: string | null; onSelect: (id: string) => void }) {
-  return (
-    <div className="space-y-4 animate-slide-up">
-      <div>
-        <h2 className="text-[18px] font-bold text-white mb-1">Select Base Model</h2>
-        <p className="text-[12px] text-white/45">
-          Choose a base model to fine-tune. Compatible models run on consumer GPUs (~6–8 GB VRAM) using QLoRA.
-          Without a GPU, training runs in simulation mode — the full UI flow still works.
-        </p>
-      </div>
-      <div className="grid grid-cols-2 gap-3">
-        {BASE_MODELS_FOR_TRAINING.map((m) => (
-          <button
-            key={m.id}
-            onClick={() => m.compatible && onSelect(m.id)}
-            className={cn(
-              "glass rounded-2xl p-5 border text-left transition-all duration-300 group",
-              selected === m.id
-                ? "border-[rgba(255,255,255,0.3)] bg-[rgba(255,255,255,0.09)] shadow-glow-sm"
-                : m.compatible
-                ? "border-[rgba(255,255,255,0.08)] hover:border-[rgba(255,255,255,0.18)] hover:bg-[rgba(255,255,255,0.06)]"
-                : "border-[rgba(255,255,255,0.04)] opacity-40"
-            )}
-          >
-            <div className="flex items-start justify-between mb-3">
-              <div>
-                <div className="text-[13px] font-bold text-white/90 mb-0.5">{m.name}</div>
-                <div className="text-[10px] text-white/35">{m.params} parameters</div>
-              </div>
-              {selected === m.id && <CheckCircle size={16} className="text-white/80 shrink-0" />}
-              {!m.compatible && <AlertTriangle size={14} className="text-yellow-300/50 shrink-0" />}
-            </div>
-            <div className="flex items-center gap-3">
-              <div className="glass rounded-lg px-2 py-1 border border-[rgba(255,255,255,0.08)]">
-                <div className="text-[9px] text-white/30 mb-0.5">VRAM</div>
-                <div className="text-[11px] font-bold text-white/70">{m.vram}</div>
-              </div>
-              <div className="glass rounded-lg px-2 py-1 border border-[rgba(255,255,255,0.08)]">
-                <div className="text-[9px] text-white/30 mb-0.5">Size</div>
-                <div className="text-[11px] font-bold text-white/70">{m.size}</div>
-              </div>
-              {!m.compatible && <span className="text-[9px] text-yellow-300/50 ml-auto">Requires A100+</span>}
-            </div>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
+function Step1({selected,onSelect}: {selected:string|null;onSelect:(id:string)=>void}) {
+  const [models,setModels] = useState<OllamaTag[]>([]);
+  const [status,setStatus] = useState("Loading installed models…");
+  useEffect(() => {getInstalledModels().then(result=>{setModels(result.models);setStatus(result.models.length ? "" : "No models downloaded");}).catch(()=>setStatus("Connect local Ollama in Providers to choose a base model"));},[]);
+  return <div className="space-y-3"><h2 className="font-bold">Select an installed base model</h2><p>{status}</p>
+    {models.map(m=><button key={m.name} disabled={!m.training_source} aria-pressed={selected===m.name} className="glass rounded-xl p-4 block disabled:opacity-50" onClick={()=>onSelect(m.name)}>
+      {selected===m.name?"✓ ":""}{m.name} · {m.training_source ?? "No supported training checkpoint"}
+    </button>)}<Link className="underline" href="/models/local">Manage local models</Link></div>;
 }
 
 // ─── Step 2: Dataset ──────────────────────────────────────────────────────────
@@ -191,8 +149,8 @@ function Step2({
         >
           <Upload size={32} className="mx-auto text-white/25 mb-4" />
           <p className="text-[14px] font-semibold text-white/60 mb-1">Drop your JSONL file here</p>
-          <p className="text-[11px] text-white/30 mb-5">Supports .jsonl, .csv, .txt · Max 100MB</p>
-          <input ref={inputRef} type="file" accept=".jsonl,.csv,.txt,.json" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); }} />
+          <p className="text-[11px] text-white/30 mb-5">Instruction/output JSONL · Max 100 MB</p>
+          <input ref={inputRef} type="file" accept=".jsonl" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); }} />
           <button
             onClick={() => inputRef.current?.click()}
             className="glass-md rounded-xl px-5 py-2.5 text-[12px] font-semibold text-white/80 border border-[rgba(255,255,255,0.14)] hover:border-white/30 hover:text-white transition-all duration-200"
@@ -237,11 +195,6 @@ function Step3({
   onChange: (c: Partial<TrainingConfig>) => void;
   baseModel: string;
 }) {
-  const model = BASE_MODELS_FOR_TRAINING.find((m) => m.id === baseModel);
-  const vramEst = config.quantization === "4bit"
-    ? `~${5 + (config.loraRank / 16) * 0.4}`.slice(0, 5) + " GB"
-    : `~${7 + (config.loraRank / 16) * 0.6}`.slice(0, 5) + " GB";
-
   return (
     <div className="space-y-6 animate-slide-up">
       <div>
@@ -330,14 +283,14 @@ function Step3({
           <Cpu size={18} className="text-white/60" />
         </div>
         <div className="flex-1">
-          <div className="text-[12px] font-semibold text-white/80">Estimated VRAM Usage</div>
+          <div className="text-[12px] font-semibold text-white/80">Training requirements</div>
           <div className="text-[10px] text-white/35 mt-0.5">
-            {vramEst} for {model?.name ?? baseModel} with r={config.loraRank}
+            CUDA worker with Unsloth is required for {baseModel}. Memory requirements depend on the checkpoint and dataset.
           </div>
         </div>
         <div className="text-right">
           <div className="text-[10px] text-white/30 mb-1">Without GPU</div>
-          <div className="text-[13px] font-bold text-white/60">Simulation mode</div>
+          <div className="text-[13px] font-bold text-white/60">Training unavailable</div>
         </div>
       </div>
     </div>
@@ -360,26 +313,6 @@ function Step4({
   const logRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  const MOCK_LOSS = [
-    { step: 0, loss: 2.41 }, { step: 50, loss: 1.98 }, { step: 100, loss: 1.62 },
-    { step: 150, loss: 1.35 }, { step: 200, loss: 1.14 }, { step: 250, loss: 0.98 },
-    { step: 300, loss: 0.87 }, { step: 350, loss: 0.79 }, { step: 400, loss: 0.74 },
-  ];
-
-  const MOCK_LOGS = `[00:00] Initializing Unsloth environment...
-[00:02] Loading base model: Llama 3 8B (Q4_K_M)
-[00:18] Applying QLoRA configuration: r=16, alpha=32
-[00:19] Target modules: q_proj, v_proj, k_proj, o_proj
-[00:20] Dataset: 3800 samples loaded
-[00:45] Starting training: 3 epochs, lr=2e-4, batch=4
-[step   50] loss=1.982 | lr=1.8e-4
-[step  100] loss=1.621 | lr=1.6e-4
-[step  150] loss=1.352 | lr=1.4e-4
-[step  200] loss=1.141 | lr=1.2e-4
-[step  250] loss=0.981 | lr=1.0e-4
-[step  300] loss=0.874 | lr=8.0e-5
-[step  350] loss=0.792 | lr=6.0e-5`;
-
   useEffect(() => {
     if (!job || !backendLive) return;
     abortRef.current = new AbortController();
@@ -401,10 +334,10 @@ function Step4({
     return () => { abortRef.current?.abort(); };
   }, [job?.id, backendLive]);
 
-  const progress = job ? job.progress : 62;
-  const running = job ? job.status === "running" : true;
-  const displayLogs = backendLive && logs.length > 0 ? logs : MOCK_LOGS.split("\n");
-  const displayLoss = lossData.length > 0 ? lossData : MOCK_LOSS;
+  const progress = job?.progress ?? 0;
+  const running = job?.status === "running";
+  const displayLogs = logs;
+  const displayLoss = lossData;
 
   const pipelineStages = ["Tokenizing", "Training", "Merging", "Converting", "Deploying"];
   const stageIdx = progress < 20 ? 0 : progress < 85 ? 1 : progress < 90 ? 2 : progress < 95 ? 3 : 4;
@@ -523,80 +456,10 @@ function Step5({
   onDeploy: () => void;
   deploying: boolean;
 }) {
-  const modelName = job?.output_model_name ?? "code-review-bot:v1";
-  const isComplete = job?.status === "completed";
-
-  return (
-    <div className="space-y-5 animate-slide-up">
-      <div>
-        <h2 className="text-[18px] font-bold text-white mb-1">Deploy & Test</h2>
-        <p className="text-[12px] text-white/45">
-          {isComplete
-            ? "Your fine-tuned model has been converted and registered with Ollama."
-            : "Training pipeline status."}
-        </p>
-      </div>
-
-      <div className="glass rounded-2xl p-5 border border-[rgba(255,255,255,0.1)] space-y-3">
-        {[
-          { label: "LoRA adapters saved", done: true },
-          { label: "Merged with base model", done: isComplete || !backendLive },
-          { label: "GGUF conversion completed (Q4_K_M)", done: isComplete || !backendLive },
-          { label: "Modelfile created", done: isComplete || !backendLive },
-          { label: `Registered with Ollama as ${modelName}`, done: isComplete || !backendLive },
-        ].map((s) => (
-          <div key={s.label} className="flex items-center gap-3">
-            {s.done ? (
-              <CheckCircle size={15} className="text-white/70 shrink-0" />
-            ) : (
-              <Circle size={15} className="text-white/25 shrink-0" />
-            )}
-            <span className={cn("text-[12px]", s.done ? "text-white/75" : "text-white/35")}>{s.label}</span>
-          </div>
-        ))}
-      </div>
-
-      {(isComplete || !backendLive) && (
-        <div className="glass rounded-2xl p-5 border border-[rgba(255,255,255,0.08)] grid grid-cols-2 gap-4">
-          {[
-            { label: "Model name", value: modelName },
-            { label: "Base", value: job?.base_model ?? "Llama 3 8B" },
-            { label: "Training samples", value: job?.dataset_row_count?.toLocaleString() ?? "3,800" },
-            { label: "Epochs", value: String(job?.config?.epochs ?? 3) },
-            { label: "Final loss", value: job?.final_loss != null ? job.final_loss.toFixed(4) : "0.74" },
-            { label: "Status", value: job?.status ?? "completed" },
-          ].map((s) => (
-            <div key={s.label}>
-              <div className="text-[10px] text-white/30 mb-0.5 font-medium tracking-wide">{s.label}</div>
-              <div className="text-[12px] font-semibold text-white/80 font-mono">{s.value}</div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      <div className="flex gap-3">
-        <button
-          onClick={onDeploy}
-          disabled={deploying || (!isComplete && backendLive)}
-          className={cn(
-            "flex-1 glass-md rounded-2xl py-4 text-[13px] font-bold border transition-all duration-200 flex items-center justify-center gap-2",
-            isComplete || !backendLive
-              ? "text-white border-[rgba(255,255,255,0.2)] hover:bg-white/10 hover:border-white/35"
-              : "text-white/30 border-[rgba(255,255,255,0.08)]"
-          )}
-        >
-          {deploying ? <RefreshCw size={15} className="animate-spin" /> : <Rocket size={15} />}
-          {deploying ? "Registering..." : "Register with Ollama"}
-        </button>
-        <Link
-          href="/models/local"
-          className="glass rounded-2xl px-6 py-4 text-[13px] font-bold text-white/70 border border-[rgba(255,255,255,0.1)] hover:border-white/25 hover:text-white transition-all duration-200 flex items-center gap-2 whitespace-nowrap"
-        >
-          View Local Models <ArrowRight size={15} />
-        </Link>
-      </div>
-    </div>
-  );
+  return <div className="glass rounded-xl p-6 space-y-3"><h2 className="font-bold">Execution result</h2>
+    <p>{job?.config?.simulated ? "Simulation completed" : job?.status}</p><p>{job?.error_message}</p>
+    <p>{job?.output_model_name ? "Registered model: "+job.output_model_name : "No deployed model recorded"}</p>
+    <Link href="/models/local" className="underline">View local inventory</Link></div>;
 }
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -613,7 +476,7 @@ interface TrainingConfig {
 
 export default function StudioPage() {
   const [step, setStep] = useState(1);
-  const [selectedBase, setSelectedBase] = useState<string | null>("llama3-8b");
+  const [selectedBase, setSelectedBase] = useState<string | null>(null);
   const [datasetFile, setDatasetFile] = useState<File | null>(null);
   const [jobName, setJobName] = useState("My Fine-Tune");
   const [config, setConfig] = useState<TrainingConfig>({
@@ -631,61 +494,99 @@ export default function StudioPage() {
   const [deploying, setDeploying] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const pollRef = useRef<NodeJS.Timeout | null>(null);
-
+  type Draft = { id: number; name: string; base: string | null; file: File | null; config: TrainingConfig; step: number };
+  const [draftId, setDraftId] = useState(1);
+  const nextId = useRef(2);
+  const fileVersion = useRef(0);
+  const [parked, setParked] = useState<Draft[]>([]);
+  const currentDraft = {id: draftId, name: jobName, base: selectedBase, file: datasetFile, config, step};
+  const {user} = useAuth();
+  const owner = user?.id ?? "guest";
+  const [draftStore,setDraftStore] = useState<IDBDatabase | null>(null);
   useEffect(() => {
-    checkHealth().then((alive) => {
-      setBackendLive(alive);
-      if (alive) {
-        getFineTuneJobs().then((jobs) => {
-          setPastJobs(jobs);
-          const running = jobs.find((j) => j.status === "running" || j.status === "pending");
-          if (running) {
-            setActiveJob(running);
-            setStep(4);
-          }
-        }).catch(() => {});
-      }
-    });
-  }, []);
-
-  // Poll active job status
-  useEffect(() => {
-    if (!activeJob || !backendLive) return;
-    if (activeJob.status === "completed" || activeJob.status === "failed") return;
-
-    pollRef.current = setInterval(async () => {
-      try {
-        const updated = await getFineTuneJob(activeJob.id);
-        setActiveJob(updated);
-        if (updated.status === "completed") {
-          setStep(5);
-          clearInterval(pollRef.current!);
-          getFineTuneJobs().then(setPastJobs).catch(() => {});
-        } else if (updated.status === "failed") {
-          setError(updated.error_message ?? "Training failed");
-          clearInterval(pollRef.current!);
+    let active = true;
+    let database: IDBDatabase;
+    const request = indexedDB.open("llmlab-studio",1);
+    request.onupgradeneeded = () => request.result.createObjectStore("drafts");
+    request.onsuccess = () => {
+      database = request.result;
+      if (!active) {database.close(); return;}
+      const read = database.transaction("drafts").objectStore("drafts").get(owner);
+      read.onsuccess = () => {
+        if (!active) return;
+        const drafts: Draft[] = read.result ?? [];
+        const [first,...rest] = drafts;
+        if (first) {
+          setDraftId(first.id); setJobName(first.name); setSelectedBase(first.base);
+          setDatasetFile(first.file); setConfig(first.config); setStep(first.step);
+          setParked(rest); nextId.current = Math.max(...drafts.map(d=>d.id))+1;
         }
-      } catch {
-        // keep polling
-      }
-    }, 4000);
+        setDraftStore(database);
+      };
+    };
+    return () => {active=false;database?.close();};
+  },[owner]);
+  useEffect(() => {
+    if (!draftStore) return;
+    const tx = draftStore.transaction("drafts","readwrite");
+    tx.objectStore("drafts").put(activeJob ? parked : [currentDraft,...parked],owner);
+    tx.onerror = () => setError("Could not save drafts on this device");
+  },[draftStore,owner,activeJob?.id,parked,draftId,jobName,selectedBase,datasetFile,config,step]);
+  function parkCurrent() {
+    if (!activeJob) setParked(items => [...items.filter(d => d.id !== draftId), currentDraft]);
+    fileVersion.current++;
+  }
+  function openDraft(draft: Draft) {
+    parkCurrent();
+    setParked(items => items.filter(d => d.id !== draft.id));
+    setDraftId(draft.id);
+    setActiveJob(null);
+    setSelectedBase(draft.base);
+    setDatasetFile(draft.file);
+    setConfig(draft.config);
+    setJobName(draft.name);
+    setStep(draft.step);
+    setError(null);
+  }
 
-    return () => { if (pollRef.current) clearInterval(pollRef.current); };
-  }, [activeJob?.id, backendLive]);
+  useEffect(() => {
+    let active=true;
+    async function refresh() {
+      try {const jobs=await getFineTuneJobs(); if(active){setPastJobs(jobs);setBackendLive(true);}}
+      catch {if(active)setBackendLive(false);}
+    }
+    refresh();const timer=setInterval(refresh,4000);
+    return ()=>{active=false;clearInterval(timer);};
+  },[]);
+  useEffect(()=>{
+    const updated = pastJobs.find(j=>j.id===activeJob?.id);
+    if (updated) {setActiveJob(updated); if(updated.status==="completed")setStep(5);}
+  },[pastJobs,activeJob?.id]);
+  const allowed = (n:number) => activeJob ? n===4 || (n===5 && activeJob.status==="completed") :
+    n===1 || (!!selectedBase && (n===2 || (n===3 && !!datasetFile)));
+  async function chooseDataset(file:File|null) {
+    const version = ++fileVersion.current;
+    setDatasetFile(null);setError(null);
+    if (!file) return;
+    try {
+      if (!file.name.toLowerCase().endsWith(".jsonl") || file.size>100*1024*1024) throw Error();
+      const rows=(await file.text()).split(/\r?\n/).filter(v=>v.trim());
+      if(!rows.length || !rows.every(line=>{const r=JSON.parse(line);return typeof r.instruction==="string" && r.instruction.trim() && typeof r.output==="string" && r.output.trim();})) throw Error();
+      if (version === fileVersion.current) setDatasetFile(file);
+    } catch {if (version === fileVersion.current) setError("Choose a JSONL file with instruction and output text on every row (up to 100 MB).");}
+  }
 
   const canNext =
     (step === 1 && selectedBase !== null) ||
     (step === 2 && datasetFile !== null) ||
-    step === 3 ||
-    step === 4 ||
+    (step === 3 && !!selectedBase && !!datasetFile && !!jobName.trim() && backendLive) ||
+    (step === 4 && activeJob?.status === "completed") ||
     step === 5;
 
   const handleStartTraining = async () => {
     if (!selectedBase || !datasetFile) return;
     if (!backendLive) {
-      // Mock mode: skip to training step
-      setStep(4);
+      setError("Connect the backend to start a training job.");
       return;
     }
     setSubmitting(true);
@@ -742,7 +643,7 @@ export default function StudioPage() {
           <h1 className="text-[24px] font-bold tracking-tight text-white mb-1">Fine-Tune Studio</h1>
           <p className="text-[13px] text-white/45 font-medium">
             Train custom LoRA adapters on your data and deploy to Ollama
-            {!backendLive && <span className="ml-2 text-white/25">(offline — mock mode)</span>}
+            {!backendLive && <span className="ml-2 text-white/25">(backend unavailable)</span>}
           </p>
         </div>
 
@@ -756,26 +657,15 @@ export default function StudioPage() {
               placeholder="Job name"
             />
           )}
-          {(backendLive ? pastJobs : FINE_TUNE_JOBS).slice(0, 2).map((j) => {
-            const isReal = "status" in j && typeof (j as FineTuneJobOut).progress === "number";
-            const status = isReal ? (j as FineTuneJobOut).status : (j as typeof FINE_TUNE_JOBS[0]).status;
-            const name = j.name;
-            const progress = isReal ? (j as FineTuneJobOut).progress : (j as typeof FINE_TUNE_JOBS[0]).progress;
-            return (
-              <div key={j.id} className="glass rounded-2xl px-4 py-2.5 border border-[rgba(255,255,255,0.08)] text-left">
-                <div className="flex items-center gap-2 mb-0.5">
-                  <div className={cn("w-1.5 h-1.5 rounded-full", status === "completed" ? "status-connected" : status === "running" ? "status-warning animate-pulse-slow" : "status-error")} />
-                  <span className="text-[11px] font-semibold text-white/80">{name}</span>
-                </div>
-                <div className="text-[9px] text-white/30">
-                  {status === "running" ? `${Math.round(progress ?? 0)}% · In progress` : status === "completed" ? "Completed" : status}
-                </div>
-              </div>
-            );
-          })}
+          <button className="glass rounded-xl p-3" disabled={submitting} onClick={()=>openDraft({id:nextId.current++,name:"New fine-tune",base:null,file:null,config:{loraRank:16,loraAlpha:32,learningRate:2e-4,epochs:3,quantization:"4bit"},step:1})}>+ New run</button>
         </div>
       </div>
 
+      <div className="grid sm:grid-cols-3 gap-3 mb-5">{(activeJob ? parked : [...parked,currentDraft]).map(d => <button key={"draft-"+d.id} disabled={submitting || (!activeJob && d.id === draftId)} aria-current={!activeJob && d.id === draftId} className="glass p-4 rounded-xl text-left" onClick={()=>openDraft(d)}>
+        <strong>{d.name}</strong><p className="text-xs">Draft {d.id} · Step {d.step} · {d.base ?? "Choose a base model"}</p>
+      </button>)}{pastJobs.map(j=><button disabled={submitting} key={j.id} className="glass p-4 rounded-xl text-left" onClick={()=>{parkCurrent();setActiveJob(j);setStep(j.status==="completed"?5:4);setError(j.error_message);}}>
+        <strong>{j.name}</strong><p className="text-xs">#{j.id} · {j.base_model} · {j.status} · {Math.round(j.progress)}%</p><time className="text-xs">{new Date(j.created_at).toLocaleString()}</time>
+      </button>)}</div>
       {error && (
         <div className="max-w-4xl mb-4 glass rounded-2xl px-4 py-3 border border-red-300/20 text-[12px] text-red-300/70 flex items-center gap-2">
           <AlertTriangle size={14} />
@@ -785,20 +675,20 @@ export default function StudioPage() {
       )}
 
       <div className="max-w-4xl">
-        <StepIndicator currentStep={step} onClick={setStep} />
+        <StepIndicator currentStep={step} allowed={allowed} onClick={n=>{if(allowed(n))setStep(n);}} />
 
         <div className="mb-8">
           {step === 1 && <Step1 selected={selectedBase} onSelect={setSelectedBase} />}
-          {step === 2 && <Step2 file={datasetFile} onFile={setDatasetFile} />}
+          {step === 2 && <Step2 file={datasetFile} onFile={chooseDataset} />}
           {step === 3 && <Step3 config={config} onChange={(c) => setConfig((prev) => ({ ...prev, ...c }))} baseModel={selectedBase ?? "llama3-8b"} />}
-          {step === 4 && <Step4 job={activeJob} onCancel={handleCancel} backendLive={backendLive} />}
+          {step === 4 && <Step4 key={activeJob?.id} job={activeJob} onCancel={handleCancel} backendLive={backendLive} />}
           {step === 5 && <Step5 job={activeJob} backendLive={backendLive} onDeploy={handleDeploy} deploying={deploying} />}
         </div>
 
         {step < 5 && (
           <div className="flex items-center justify-between">
             <button
-              onClick={() => setStep(Math.max(1, step - 1))}
+              disabled={!allowed(step-1)} onClick={() => setStep(step-1)}
               className={cn(
                 "glass rounded-xl px-5 py-2.5 text-[12px] font-semibold border transition-all duration-200",
                 step === 1 ? "opacity-0 pointer-events-none" : "border-[rgba(255,255,255,0.1)] text-white/50 hover:text-white/80 hover:border-white/25"

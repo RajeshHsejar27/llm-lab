@@ -7,10 +7,11 @@ import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
 
 interface AuthModalProps {
+  requireAccount?: boolean;
   onClose: () => void;
 }
 
-export default function AuthModal({ onClose }: AuthModalProps) {
+export default function AuthModal({ onClose, requireAccount = false }: AuthModalProps) {
   const { refresh, loginMock } = useAuth();
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
@@ -49,7 +50,7 @@ export default function AuthModal({ onClose }: AuthModalProps) {
       if (err instanceof ApiError) {
         setError(err.detail);
       } else {
-        setError("Backend offline — click \"Continue in mock mode\" to explore without a server.");
+        setError(requireAccount ? "Could not reach the backend. Please retry." : "Backend offline — click \"Continue in mock mode\" to explore without a server.");
       }
     } finally {
       setLoading(false);
@@ -179,9 +180,9 @@ export default function AuthModal({ onClose }: AuthModalProps) {
           {error && (
             <div className="text-xs text-red-400 bg-red-400/10 border border-red-400/20 rounded-lg px-3 py-2 space-y-2">
               <p>{error}</p>
-              <button type="button" onClick={handleMockLogin} className="text-white/60 underline underline-offset-2 hover:text-white transition-colors text-[11px]">
+              {!requireAccount && <button type="button" onClick={handleMockLogin} className="text-white/60 underline underline-offset-2 hover:text-white transition-colors text-[11px]">
                 Continue in mock mode →
-              </button>
+              </button>}
             </div>
           )}
 
@@ -195,7 +196,7 @@ export default function AuthModal({ onClose }: AuthModalProps) {
           </button>
         </form>
 
-        <div className="mt-5 flex items-center gap-3">
+        {!requireAccount && <><div className="mt-5 flex items-center gap-3">
           <div className="flex-1 h-px bg-white/8" />
           <span className="text-[11px] text-white/25">or</span>
           <div className="flex-1 h-px bg-white/8" />
@@ -207,7 +208,7 @@ export default function AuthModal({ onClose }: AuthModalProps) {
           className="mt-4 w-full glass rounded-xl py-2.5 text-[12px] font-medium text-white/50 border border-white/8 hover:border-white/20 hover:text-white/80 transition-all"
         >
           Continue without account (mock mode)
-        </button>
+        </button></>}
       </div>
     </div>
   );

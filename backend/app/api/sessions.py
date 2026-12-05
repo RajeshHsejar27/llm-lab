@@ -4,7 +4,8 @@ from sqlalchemy import select, func
 from ..core.database import get_db
 from ..core.deps import get_current_user
 from ..models.user import User
-from ..models.session import Session, Message
+from ..models.trace import Rating
+from ..models.session import Session, Message, PlaygroundSnapshot
 from ..schemas.session import SessionCreate, SessionUpdate, SessionOut, SessionDetailOut, MessageOut
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
@@ -60,9 +61,13 @@ async def get_session(
         select(Message).where(Message.session_id == session_id).order_by(Message.created_at)
     )
     messages = msg_result.scalars().all()
-    so = SessionDetailOut.model_validate(session)
+    scores = dict((await db.execute(select(Rating.message_id, Rating.score).join(Message)
+        .where(Message.session_id == session_id, Rating.user_id == current_user.id).order_by(Rating.id))).all())
+    so = SessionDetailOut(**SessionOut.model_validate(session).model_dump(), messages=[])
     so.message_count = len(messages)
-    so.messages = [MessageOut.model_validate(m) for m in messages]
+    snapshot = await db.get(PlaygroundSnapshot,session_id)
+    so.workspace = snapshot.workspace if snapshot else None
+    so.messages = [MessageOut.model_validate(m).model_copy(update={"rating": scores.get(m.id)}) for m in messages]
     return so
 
 
@@ -80,6 +85,12 @@ async def update_session(
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
 
+    if req.workspace is not None:
+        from sqlalchemy.dialects.postgresql import insert
+        last = await db.scalar(select(func.max(Message.id)).where(Message.session_id == session_id))
+        workspace = {**req.workspace, "last_message_id": last or 0}
+        stmt = insert(PlaygroundSnapshot).values(session_id=session_id, workspace=workspace)
+        await db.execute(stmt.on_conflict_do_update(index_elements=["session_id"],set_={"workspace":workspace}))
     if req.name is not None:
         session.name = req.name
     if req.notes is not None:

@@ -1,10 +1,5 @@
 @import "tailwindcss";
 
-/* ─── Custom cursor ─────────────────────────────────────────── */
-* {
-  cursor: none !important;
-}
-
 /* ─── Base ──────────────────────────────────────────────────── */
 :root {
   --bg: #000000;
@@ -64,16 +59,16 @@ body {
 [data-theme="light"] .text-white\/80  { color: rgba(0,0,0,0.80) !important; }
 [data-theme="light"] .text-white\/70  { color: rgba(0,0,0,0.70) !important; }
 [data-theme="light"] .text-white\/60  { color: rgba(0,0,0,0.60) !important; }
-[data-theme="light"] .text-white\/55  { color: rgba(0,0,0,0.55) !important; }
-[data-theme="light"] .text-white\/50  { color: rgba(0,0,0,0.50) !important; }
-[data-theme="light"] .text-white\/45  { color: rgba(0,0,0,0.45) !important; }
-[data-theme="light"] .text-white\/40  { color: rgba(0,0,0,0.40) !important; }
-[data-theme="light"] .text-white\/35  { color: rgba(0,0,0,0.35) !important; }
-[data-theme="light"] .text-white\/30  { color: rgba(0,0,0,0.30) !important; }
-[data-theme="light"] .text-white\/25  { color: rgba(0,0,0,0.25) !important; }
-[data-theme="light"] .text-white\/20  { color: rgba(0,0,0,0.20) !important; }
-[data-theme="light"] .text-white\/15  { color: rgba(0,0,0,0.15) !important; }
-[data-theme="light"] .text-white\/10  { color: rgba(0,0,0,0.10) !important; }
+[data-theme="light"] .text-white\/55  { color: #535d69 !important; }
+[data-theme="light"] .text-white\/50  { color: #535d69 !important; }
+[data-theme="light"] .text-white\/45  { color: #535d69 !important; }
+[data-theme="light"] .text-white\/40  { color: #535d69 !important; }
+[data-theme="light"] .text-white\/35  { color: #535d69 !important; }
+[data-theme="light"] .text-white\/30  { color: #535d69 !important; }
+[data-theme="light"] .text-white\/25  { color: #535d69 !important; }
+[data-theme="light"] .text-white\/20  { color: #535d69 !important; }
+[data-theme="light"] .text-white\/15  { color: #535d69 !important; }
+[data-theme="light"] .text-white\/10  { color: #535d69 !important; }
 
 /* ── Override hardcoded bg-white/* backgrounds ── */
 [data-theme="light"] .bg-white\/3   { background-color: rgba(0,0,0,0.02) !important; }
@@ -151,7 +146,7 @@ body {
 
 /* ── Input / select / textarea placeholder ── */
 [data-theme="light"] input::placeholder,
-[data-theme="light"] textarea::placeholder { color: rgba(0,0,0,0.35) !important; }
+[data-theme="light"] textarea::placeholder { color: #535d69 !important; }
 [data-theme="light"] input,
 [data-theme="light"] textarea,
 [data-theme="light"] select { color: #0a0a0a !important; }
@@ -485,3 +480,9 @@ select:focus {
 [data-theme="light"] .recharts-legend-item-text {
   color: rgba(0,0,0,0.60) !important;
 }
+
+.surface { background: #17171c; color: #f4f4f5; }
+[data-theme="light"] .surface { background: #fff !important; color: #20242a !important; box-shadow: 0 8px 28px #17223318; }
+[data-theme="light"] select option { background: #fff !important; color: #20242a !important; }
+[data-theme="light"] [role="tooltip"] { border-color: #cbd1d8; }
+[data-theme="light"] .catalogue-card:hover { background: #f0f4f8 !important; }

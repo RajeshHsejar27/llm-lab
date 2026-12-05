@@ -1,4 +1,4 @@
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field, HttpUrl
 
 
 class RegisterRequest(BaseModel):
@@ -26,3 +26,26 @@ class UserResponse(BaseModel):
     is_active: bool
 
     model_config = {"from_attributes": True}
+
+
+class ProfileUpdate(BaseModel):
+    email: EmailStr = Field(max_length=255)
+    display_name: str = Field(max_length=100)
+    organization: str = Field(max_length=100)
+
+
+class AlertEvents(BaseModel):
+    budgetWarn: bool = True
+    budgetExceeded: bool = True
+    providerError: bool = False
+    newModel: bool = False
+    fineTuneComplete: bool = True
+
+
+class NotificationSettings(BaseModel):
+    dailyBudget: float = Field(default=10,gt=0,allow_inf_nan=False)
+    monthlyBudget: float = Field(default=200,gt=0,allow_inf_nan=False)
+    emailEnabled: bool = False
+    email: EmailStr | None = None
+    webhookUrl: HttpUrl | None = None
+    events: AlertEvents = Field(default_factory=AlertEvents)

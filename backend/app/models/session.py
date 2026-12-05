@@ -39,3 +39,9 @@ class Message(Base):
 
     session: Mapped["Session"] = relationship(back_populates="messages")  # noqa: F821
     trace: Mapped["Trace | None"] = relationship(back_populates="message", uselist=False, cascade="all, delete-orphan")  # noqa: F821
+
+
+class PlaygroundSnapshot(Base):
+    __tablename__ = "playground_snapshots"
+    session_id: Mapped[int] = mapped_column(ForeignKey("sessions.id", ondelete="CASCADE"), primary_key=True)
+    workspace: Mapped[dict] = mapped_column(JSON)

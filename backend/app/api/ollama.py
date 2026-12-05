@@ -7,7 +7,9 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from ..core.config import get_settings
+from ..services.ollama_connection import local_client, connection
+from sqlalchemy.ext.asyncio import AsyncSession
+from ..core.database import get_db
 from ..core.deps import get_current_user
 from ..models.user import User
 
@@ -16,20 +18,21 @@ router = APIRouter(prefix="/ollama", tags=["ollama"])
 TIMEOUT = httpx.Timeout(60.0, connect=10.0)
 
 
-def _ollama_url() -> str:
-    return get_settings().ollama_base_url.rstrip("/")
-
-
 @router.get("/models")
 async def list_ollama_models(
-    current_user: User = Depends(get_current_user),
+    client: httpx.AsyncClient = Depends(local_client),
 ):
     """List all locally pulled Ollama models."""
     try:
-        async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-            r = await client.get(f"{_ollama_url()}/api/tags")
-            r.raise_for_status()
-        return r.json()
+        r = await client.get("api/tags")
+        r.raise_for_status()
+        data = r.json()
+        running = await client.get("api/ps")
+        running.raise_for_status()
+        from ..services.training_models import training_source
+        for model in data.get("models", []):
+            model["training_source"] = training_source(model)
+        return {**data, "running": running.json().get("models", []), "endpoint": str(client.base_url)}
     except httpx.ConnectError:
         raise HTTPException(status_code=503, detail="Ollama not reachable — is it running?")
     except Exception as e:
@@ -39,16 +42,15 @@ async def list_ollama_models(
 @router.get("/models/{model_name:path}")
 async def get_ollama_model_info(
     model_name: str,
-    current_user: User = Depends(get_current_user),
+    client: httpx.AsyncClient = Depends(local_client),
 ):
     """Get info for a specific Ollama model."""
     try:
-        async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-            r = await client.post(
-                f"{_ollama_url()}/api/show",
-                json={"name": model_name},
-            )
-            r.raise_for_status()
+        r = await client.post(
+            "api/show",
+            json={"name": model_name},
+        )
+        r.raise_for_status()
         return r.json()
     except httpx.ConnectError:
         raise HTTPException(status_code=503, detail="Ollama not reachable")
@@ -63,7 +65,7 @@ class PullRequest(BaseModel):
 @router.post("/pull")
 async def pull_ollama_model(
     req: PullRequest,
-    current_user: User = Depends(get_current_user),
+    client: httpx.AsyncClient = Depends(local_client),
 ):
     """
     Pull an Ollama model. Returns SSE stream of progress events:
@@ -72,12 +74,13 @@ async def pull_ollama_model(
     """
     async def progress_stream():
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=10.0)) as client:
-                async with client.stream(
+            async with httpx.AsyncClient(base_url=client.base_url, headers=client.headers, timeout=httpx.Timeout(600.0, connect=10.0)) as stream_client:
+                async with stream_client.stream(
                     "POST",
-                    f"{_ollama_url()}/api/pull",
+                    "api/pull",
                     json={"name": req.name, "stream": True},
                 ) as response:
+                    response.raise_for_status()
                     async for line in response.aiter_lines():
                         if line:
                             yield f"data: {line}\n\n"
@@ -92,17 +95,54 @@ async def pull_ollama_model(
 @router.delete("/models/{model_name:path}", status_code=204)
 async def delete_ollama_model(
     model_name: str,
-    current_user: User = Depends(get_current_user),
+    client: httpx.AsyncClient = Depends(local_client),
 ):
     """Delete a locally pulled Ollama model."""
     try:
-        async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-            r = await client.request(
-                "DELETE",
-                f"{_ollama_url()}/api/delete",
-                json={"name": model_name},
-            )
-            if r.status_code not in (200, 204):
-                raise HTTPException(status_code=r.status_code, detail=r.text)
+        r = await client.request(
+            "DELETE",
+            "api/delete",
+            json={"name": model_name},
+        )
+        if r.status_code not in (200, 204):
+            raise HTTPException(status_code=r.status_code, detail=r.text)
     except httpx.ConnectError:
         raise HTTPException(status_code=503, detail="Ollama not reachable")
+
+
+@router.get("/cloud-models")
+async def cloud_models(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    base, headers = await connection(user, db, "ollama-cloud")
+    async with httpx.AsyncClient(base_url=base, headers=headers, timeout=10) as client:
+        response = await client.get("api/tags")
+        if response.status_code != 200:
+            raise HTTPException(502, "Could not load Ollama Cloud models")
+        return response.json()
+
+
+@router.get("/embedding-models")
+async def embedding_models(client: httpx.AsyncClient = Depends(local_client)):
+    try:
+        tags = await client.get("api/tags")
+        tags.raise_for_status()
+        supported = []
+        for item in tags.json()["models"]:
+            if item.get("remote_model"): continue
+            detail = await client.post("api/show", json={"model": item["name"]})
+            if detail.is_success and "embedding" in detail.json().get("capabilities", []):
+                supported.append(item["name"])
+        return supported
+    except httpx.HTTPError as error:
+        raise HTTPException(503, "Ollama inventory unavailable") from error
+
+
+@router.get("/library")
+async def library(user: User = Depends(get_current_user)):
+    import re
+    async with httpx.AsyncClient(timeout=12, follow_redirects=True) as client:
+        try:
+            page = await client.get("https://ollama.com/library")
+            page.raise_for_status()
+        except httpx.HTTPError as error:
+            raise HTTPException(502, "Ollama library unavailable; enter a model tag manually") from error
+    return list(dict.fromkeys(re.findall(r'href="/library/([a-zA-Z0-9._-]+)"', page.text)))

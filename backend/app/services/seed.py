@@ -27,6 +27,8 @@ PROVIDERS_SEED = [
      "base_url": "https://api.groq.com/openai/v1",
      "docs_url": "https://console.groq.com/docs",
      "description": "Blazing-fast inference on open-source models"},
+    {"slug": "ollama-cloud", "display_name": "Ollama Cloud", "icon": "OC", "base_url": "https://ollama.com",
+     "docs_url": "https://docs.ollama.com/cloud", "description": "Hosted Ollama models using your cloud API key."},
     {"slug": "ollama", "display_name": "Ollama", "icon": "OL",
      "base_url": "http://ollama:11434",
      "docs_url": "https://ollama.ai/docs",
@@ -118,6 +120,7 @@ async def seed_providers_and_models(db: AsyncSession) -> None:
 
     # Seed models
     for mdata in MODELS_SEED:
+        mdata = mdata.copy()
         provider_slug = mdata.pop("slug")
         provider_id = slug_to_id.get(provider_slug)
         if not provider_id:

@@ -2,6 +2,10 @@
 Fine-tuning job management — Phase 5 full implementation.
 """
 import asyncio
+import json
+import httpx
+from ..services.ollama_connection import connection
+from ..services.training_models import training_source
 import os
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,7 +15,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
-from ..core.database import get_db
+from ..core.database import get_db, AsyncSessionLocal
 from ..core.deps import get_current_user
 from ..models.user import User
 from ..models.fine_tune_job import FineTuneJob
@@ -81,12 +85,34 @@ async def create_job(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    content = await dataset.read()
-    row_count = content.count(b"\n") + 1
-
-    # Upload dataset to MinIO / local fallback
-    storage_path = upload_dataset(0, content, dataset.filename or "dataset.jsonl")
-
+    if not 1 <= epochs <= 10 or not 1 <= lora_rank <= 256 or not 1 <= lora_alpha <= 512 or not 0 < learning_rate <= 1 or quantization not in {"4bit","8bit"}:
+        raise HTTPException(422, "Invalid training parameters")
+    if not name.strip():
+        raise HTTPException(422, "Choose a supported installed checkpoint and enter a job name")
+    base, headers = await connection(current_user, db)
+    try:
+        async with httpx.AsyncClient(base_url=base, headers=headers, timeout=10) as client:
+            response = await client.get("api/tags")
+            response.raise_for_status()
+            source = next((training_source(m) for m in response.json()["models"] if m["name"] == base_model), None)
+            if not source:
+                raise HTTPException(422, "Base model is no longer installed")
+    except httpx.HTTPError as error:
+        raise HTTPException(503, "Could not check the local Ollama inventory") from error
+    content = await dataset.read(100 * 1024 * 1024 + 1)
+    if len(content) > 100 * 1024 * 1024:
+        raise HTTPException(413, "Dataset exceeds 100 MB")
+    row_count = 0
+    try:
+        for line in content.splitlines():
+            if not line.strip(): continue
+            row = json.loads(line)
+            if not isinstance(row, dict) or not all(isinstance(row.get(k), str) and row[k].strip() for k in ("instruction","output")): raise ValueError()
+            row_count += 1
+        if not row_count: raise ValueError()
+    except (ValueError, UnicodeError):
+        raise HTTPException(422, "Each JSONL row requires instruction and output text")
+    storage_path = ""
     job = FineTuneJob(
         user_id=current_user.id,
         name=name,
@@ -94,6 +120,7 @@ async def create_job(
         dataset_path=storage_path,
         dataset_row_count=row_count,
         config={
+            "training_source": source,
             "lora_rank": lora_rank,
             "lora_alpha": lora_alpha,
             "learning_rate": learning_rate,
@@ -103,22 +130,20 @@ async def create_job(
         status="pending",
     )
     db.add(job)
-    await db.commit()
-    await db.refresh(job)
-
-    # Update storage key with real job id
-    from ..services.minio_storage import upload_dataset as _upload
-    storage_path2 = _upload(job.id, content, dataset.filename or "dataset.jsonl")
-    job.dataset_path = storage_path2
+    await db.flush()
+    job.dataset_path = await asyncio.to_thread(upload_dataset, job.id, content, "dataset.jsonl")
     await db.commit()
 
     # Dispatch Celery task
     try:
         from ..workers.fine_tune_task import run_fine_tune
-        run_fine_tune.delay(job.id)
+        run_fine_tune.apply_async(args=[job.id], task_id=f"finetune-{job.id}")
         status_msg = "Training job queued — worker will start shortly"
     except Exception as e:
-        status_msg = f"Job saved but Celery dispatch failed: {e}"
+        job.status = "failed"
+        job.error_message = "Training queue unavailable"
+        await db.commit()
+        raise HTTPException(503, job.error_message) from e
 
     return {"id": job.id, "status": "pending", "message": status_msg}
 
@@ -168,37 +193,20 @@ async def stream_logs(
     log_path = Path(job.logs_path) if job.logs_path else LOGS_DIR / f"{job_id}.log"
 
     async def generate():
-        # Send existing log lines first
-        if log_path.exists():
-            with open(log_path) as f:
-                for line in f:
-                    yield f"data: {line.rstrip()}\n\n"
-
-        # Tail new lines while job is running
+        offset = 0
         while True:
-            # Re-query job status
-            async with db.begin():
-                r2 = await db.execute(
-                    select(FineTuneJob.status, FineTuneJob.progress)
-                    .where(FineTuneJob.id == job_id)
-                )
-                row = r2.one_or_none()
-                current_status = row[0] if row else "unknown"
-
-            if current_status in ("completed", "failed", "cancelled"):
-                yield f"data: [DONE status={current_status}]\n\n"
-                break
-
+            async with AsyncSessionLocal() as session:
+                status = await session.scalar(select(FineTuneJob.status).where(FineTuneJob.id == job_id))
             if log_path.exists():
-                with open(log_path) as f:
-                    new_lines = f.readlines()
-                # Only tail new content (simple approach: send all, client deduplicates)
-                # For proper tailing use a byte offset; this is sufficient for the demo
-                pass
-
+                with log_path.open() as stream:
+                    stream.seek(offset)
+                    for line in stream:
+                        yield f"data: {line.rstrip()}\n\n"
+                    offset = stream.tell()
+            if status not in ("running", "pending"):
+                yield f"data: [DONE status={status}]\n\n"
+                break
             await asyncio.sleep(2)
-            # Send a heartbeat
-            yield f"data: \n\n"
 
     return StreamingResponse(generate(), media_type="text/event-stream")
 
@@ -216,12 +224,20 @@ async def deploy_job(
     job = result.scalar_one_or_none()
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-    if job.status != "completed":
-        raise HTTPException(status_code=400, detail="Job must be completed before deploying")
-    if not job.output_model_name:
-        raise HTTPException(status_code=400, detail="No output model to deploy")
-
-    return {
-        "model_name": job.output_model_name,
-        "message": f"Model '{job.output_model_name}' is registered with Ollama. Pull it in the Local Models page.",
-    }
+    if job.status not in {"completed", "failed"} or not job.output_model_path:
+        raise HTTPException(409, "This run has no deployable model")
+    weights = Path(job.output_model_path)
+    if not weights.is_file():
+        raise HTTPException(409, "The exported GGUF is unavailable")
+    base, headers = await connection(current_user, db)
+    model_name = f"llmlab-job-{job.id}:v1"
+    from ..workers.fine_tune_task import publish_gguf
+    try:
+        await asyncio.to_thread(publish_gguf, weights, model_name, base, headers)
+    except (httpx.HTTPError, RuntimeError, ValueError) as error:
+        raise HTTPException(502, "Ollama could not register the export") from error
+    job.output_model_name, job.status, job.progress = model_name, "completed", 100
+    job.error_message = None
+    job.completed_at = datetime.now(timezone.utc)
+    await db.commit()
+    return {"model_name": model_name, "message": "Registered with Ollama"}

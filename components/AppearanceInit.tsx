@@ -1,4 +1,5 @@
 "use client";
+import {lightAccents} from "@/lib/light-accents";
 import { useEffect } from "react";
 
 const ACCENTS: Record<string, string> = { none: "#ffffff", blue: "#60a5fa", violet: "#a78bfa", rose: "#fb7185", amber: "#fbbf24", emerald: "#34d399", cyan: "#22d3ee" };
@@ -15,14 +16,14 @@ export function AppearanceInit() {
       const theme = localStorage.getItem("llmlab_theme") ?? "dark";
       document.documentElement.setAttribute("data-theme", theme);
 
-      if (theme === "light") return; // light theme uses CSS vars, no JS overrides needed
+      const palette = theme === "light" ? lightAccents : ACCENTS; // light theme uses CSS vars, no JS overrides needed
 
       const a = localStorage.getItem("llmlab_accent") ?? "none";
       const f = localStorage.getItem("llmlab_fontsize") ?? "md";
       const b = localStorage.getItem("llmlab_bg") ?? "default";
       const r = document.documentElement;
-      r.style.setProperty("--accent", ACCENTS[a] ?? "#ffffff");
-      r.style.setProperty("--accent-muted", (ACCENTS[a] ?? "#ffffff") + "33");
+      r.style.setProperty("--accent", palette[a] ?? palette.none);
+      r.style.setProperty("--accent-muted", (palette[a] ?? palette.none) + "33");
       r.style.setProperty("--base-font-size", FONTS[f] ?? "14px");
       r.style.setProperty("--glass-blur", BG[b]?.blur ?? "16px");
       r.style.setProperty("--glass-bg", BG[b]?.bg ?? "rgba(255,255,255,0.06)");

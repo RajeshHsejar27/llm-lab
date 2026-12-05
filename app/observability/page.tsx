@@ -25,18 +25,8 @@ import {
   TrendingDown,
 } from "lucide-react";
 import { InfoTip } from "@/components/ui/Tooltip";
-import { TRACES as MOCK_TRACES, LATENCY_DATA, TOKEN_DATA, COST_DATA } from "@/lib/mock-data";
 import { getTraces, getTraceSummary, getTraceTimeseries, type TraceOut, type TraceSummary, type TimeseriesPoint } from "@/lib/api-client";
 import { useState, useEffect } from "react";
-
-const MODEL_COST_DATA = [
-  { model: "claude-3-5-sonnet", cost: 2.41 },
-  { model: "gpt-4o", cost: 1.87 },
-  { model: "claude-3-haiku", cost: 0.92 },
-  { model: "gpt-3.5-turbo", cost: 0.34 },
-  { model: "llama3:8b", cost: 0.00 },
-];
-const maxCost = Math.max(...MODEL_COST_DATA.map((m) => m.cost));
 
 function getTooltipStyle(): React.CSSProperties {
   const isLight =
@@ -59,11 +49,16 @@ export default function ObservabilityPage() {
   const [traces, setTraces] = useState<TraceOut[] | null>(null);
   const [timeseries, setTimeseries] = useState<TimeseriesPoint[] | null>(null);
 
+  const [hours,setHours] = useState(24);
+  const [error,setError] = useState("");
   useEffect(() => {
-    getTraceSummary().then(setSummary).catch(() => {});
-    getTraces({ limit: 20 }).then(setTraces).catch(() => {});
-    getTraceTimeseries(24).then(setTimeseries).catch(() => {});
-  }, []);
+    let active = true;
+    setError(""); setSummary(null); setTraces(null); setTimeseries(null);
+    Promise.all([getTraceSummary(hours),getTraces({limit:20,hours}),getTraceTimeseries(hours)]).then(([stats,rows,points]) => {
+      if (active) { setSummary(stats); setTraces(rows); setTimeseries(points); }
+    }).catch(() => { if(active) setError("Could not load account traces"); });
+    return () => { active = false; };
+  },[hours]);
 
   const summaryStats = summary
     ? [
@@ -73,13 +68,26 @@ export default function ObservabilityPage() {
         { label: "Total Cost", value: `$${summary.total_cost_usd.toFixed(2)}`, change: "live", up: true, icon: Coins },
       ]
     : [
-        { label: "Total Requests", value: "1,284", change: "+12%", up: true, icon: Activity },
-        { label: "Avg Latency", value: "1.92s", change: "-8%", up: false, icon: Clock },
-        { label: "Total Tokens", value: "2.4M", change: "+18%", up: true, icon: Layers },
-        { label: "Total Cost", value: "$5.54", change: "+4%", up: true, icon: Coins },
+        { label: "Total Requests", value: "—", change: "unavailable", up: true, icon: Activity },
+        { label: "Avg Latency", value: "—", change: "unavailable", up: false, icon: Clock },
+        { label: "Total Tokens", value: "—", change: "unavailable", up: true, icon: Layers },
+        { label: "Total Cost", value: "—", change: "unavailable", up: true, icon: Coins },
       ];
 
-  const displayTraces = traces ?? MOCK_TRACES;
+  const displayTraces = traces ?? [];
+
+  const providerSpend = new Map<string, number>();
+  const modelSpend = new Map<string, number>();
+  for (const trace of displayTraces) {
+    providerSpend.set(trace.provider_slug, (providerSpend.get(trace.provider_slug) ?? 0) + trace.cost_usd);
+    modelSpend.set(trace.model_id, (modelSpend.get(trace.model_id) ?? 0) + trace.cost_usd);
+  }
+  const providerCosts = Array.from(providerSpend, ([name, value], index) => ({
+    name, value, fill: ["#aaa", "#777", "#555", "#999"][index % 4],
+  }));
+  const modelCosts = Array.from(modelSpend, ([model, cost]) => ({ model, cost }))
+    .sort((a, b) => b.cost - a.cost).slice(0, 5);
+  const maxCost = modelCosts[0]?.cost ?? 0;
 
   return (
     <div className="p-8 space-y-6 animate-fade-in">
@@ -93,14 +101,11 @@ export default function ObservabilityPage() {
             Real-time traces, cost breakdowns, and performance metrics
           </p>
         </div>
-        {/* Date picker mock */}
-        <div className="glass rounded-xl px-4 py-2.5 flex items-center gap-2 border border-[rgba(255,255,255,0.1)] hover:border-[rgba(255,255,255,0.2)] transition-all duration-200">
-          <span className="text-[12px] text-white/60 font-medium">
-            Last 24 hours
-          </span>
-          <ChevronDown size={13} className="text-white/30" />
-        </div>
+        <select aria-label="Trace time range" className="glass rounded-xl p-2" value={hours} onChange={e=>setHours(Number(e.target.value))}>
+          <option value={1}>Last hour</option><option value={6}>Last 6 hours</option><option value={24}>Last 24 hours</option><option value={168}>Last 7 days</option>
+        </select>
       </div>
+      {error && <p role="alert">{error}</p>}
 
       {/* Summary tiles */}
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
@@ -146,27 +151,12 @@ export default function ObservabilityPage() {
                 Response Latency
               </div>
               <div className="flex items-center gap-1 text-[10px] text-white/35 mt-0.5">
-                p50 latency per hour
-                <InfoTip tip="p50 (50th percentile) means half of all requests completed faster than this value. It represents the typical latency users experience." />
+                Average latency per hour
               </div>
-            </div>
-            <div className="flex items-center gap-4 text-[10px] text-white/40">
-              <span className="flex items-center gap-1.5">
-                <span className="w-6 h-0.5 bg-white/80 inline-block rounded-full" />
-                Anthropic
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="w-6 h-0.5 bg-white/50 inline-block rounded-full" />
-                OpenAI
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="w-6 h-0.5 bg-white/25 inline-block rounded-full" />
-                OpenRouter
-              </span>
             </div>
           </div>
           <ResponsiveContainer width="100%" height={180}>
-            <LineChart data={timeseries ?? LATENCY_DATA}>
+            <LineChart data={timeseries ?? []}>
               <XAxis
                 dataKey="time"
                 tick={{ fill: "rgba(255,255,255,0.3)", fontSize: 10 }}
@@ -199,11 +189,11 @@ export default function ObservabilityPage() {
             Cost Breakdown
             <InfoTip tip="Shows how your LLM spend is distributed across providers. Costs are calculated from input and output token counts multiplied by each provider's per-token rate." />
           </div>
-          <div className="text-[10px] text-white/35 mb-4">By provider</div>
+          <div className="text-[10px] text-white/35 mb-4">By provider across recent traces</div>
           <ResponsiveContainer width="100%" height={140}>
             <PieChart>
               <Pie
-                data={COST_DATA}
+                data={providerCosts}
                 cx="50%"
                 cy="50%"
                 innerRadius={40}
@@ -211,7 +201,7 @@ export default function ObservabilityPage() {
                 paddingAngle={3}
                 dataKey="value"
               >
-                {COST_DATA.map((entry, i) => (
+                {providerCosts.map((entry, i) => (
                   <Cell key={i} fill={entry.fill} />
                 ))}
               </Pie>
@@ -222,7 +212,7 @@ export default function ObservabilityPage() {
             </PieChart>
           </ResponsiveContainer>
           <div className="space-y-2 mt-2">
-            {COST_DATA.map((d) => (
+            {providerCosts.map((d) => (
               <div key={d.name} className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <div
@@ -248,12 +238,12 @@ export default function ObservabilityPage() {
               Token Usage
             </div>
             <div className="text-[10px] text-white/35 mt-0.5">
-              Input vs output tokens per model
+              Total tokens per hour
             </div>
           </div>
         </div>
         <ResponsiveContainer width="100%" height={160}>
-          <BarChart data={timeseries ?? TOKEN_DATA} barGap={4}>
+          <BarChart data={timeseries ?? []} barGap={4}>
             <XAxis
               dataKey={timeseries ? "time" : "model"}
               tick={{ fill: "rgba(255,255,255,0.3)", fontSize: 10 }}
@@ -284,23 +274,13 @@ export default function ObservabilityPage() {
             )}
           </BarChart>
         </ResponsiveContainer>
-        <div className="flex items-center gap-4 mt-3 text-[10px] text-white/40">
-          <span className="flex items-center gap-1.5">
-            <span className="w-3 h-2 rounded bg-white/55 inline-block" />
-            Input tokens
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-3 h-2 rounded bg-white/20 inline-block" />
-            Output tokens
-          </span>
-        </div>
       </div>
 
       {/* Cost by Model */}
       <div className="glass rounded-2xl p-5 border border-[rgba(255,255,255,0.08)] animate-slide-up">
         <div className="text-[13px] font-semibold text-white tracking-wide mb-1">Cost by Model</div>
-        <div className="text-[10px] text-white/35 mb-4">Top 5 models by spend</div>
-        {MODEL_COST_DATA.map((m) => (
+        <div className="text-[10px] text-white/35 mb-4">Top 5 models by spend across recent traces</div>
+        {modelCosts.map((m) => (
           <div key={m.model} className="flex items-center gap-3 mb-3 last:mb-0">
             <span className="text-[10px] text-white/50 w-36 truncate shrink-0">{m.model}</span>
             <div className="flex-1 h-2 bg-white/5 rounded-full overflow-hidden">
@@ -354,16 +334,12 @@ export default function ObservabilityPage() {
             </tr>
           </thead>
           <tbody>
-            {(displayTraces as (TraceOut | typeof MOCK_TRACES[0])[]).map((t, idx) => {
-              const isReal = "model_id" in t;
-              const timestamp = isReal ? new Date((t as TraceOut).created_at).toLocaleTimeString() : (t as typeof MOCK_TRACES[0]).timestamp;
-              const provider = isReal ? (t as TraceOut).provider_slug : (t as typeof MOCK_TRACES[0]).provider;
-              const model = isReal ? (t as TraceOut).model_id : (t as typeof MOCK_TRACES[0]).model;
-              const prompt = isReal ? ((t as TraceOut).prompt_text ?? "—") : (t as typeof MOCK_TRACES[0]).prompt;
-              const latency = isReal ? (t as TraceOut).latency_ms : (t as typeof MOCK_TRACES[0]).latency;
-              const tokens = isReal ? (t as TraceOut).input_tokens + (t as TraceOut).output_tokens : (t as typeof MOCK_TRACES[0]).inputTokens + (t as typeof MOCK_TRACES[0]).outputTokens;
-              const cost = isReal ? (t as TraceOut).cost_usd : (t as typeof MOCK_TRACES[0]).cost;
-              const rating = isReal ? 0 : (t as typeof MOCK_TRACES[0]).rating;
+            {displayTraces.map((t, idx) => {
+              const timestamp = new Date(t.created_at).toLocaleTimeString();
+              const { provider_slug: provider, model_id: model, latency_ms: latency, cost_usd: cost } = t;
+              const prompt = t.prompt_text ?? "—";
+              const tokens = t.input_tokens + t.output_tokens;
+              const rating = 0;
               return (
               <tr
                 key={idx}
@@ -400,9 +376,9 @@ export default function ObservabilityPage() {
                   </div>
                 </td>
                 <td className="px-5 py-3.5">
-                  {isReal && (t as TraceOut).langfuse_trace_id ? (
+                  {t.langfuse_trace_id ? (
                     <a
-                      href={`http://localhost:3001/trace/${(t as TraceOut).langfuse_trace_id}`}
+                      href={`${process.env.NEXT_PUBLIC_LANGFUSE_URL ?? "http://localhost:3100"}/trace/${(t as TraceOut).langfuse_trace_id}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="text-white/20 hover:text-white/60 transition-colors opacity-0 group-hover:opacity-100 inline-block"

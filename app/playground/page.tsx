@@ -1,4 +1,6 @@
 "use client";
+import {promptTransferKey} from "@/lib/api-client";
+import {readDraft,writeDraft,listDrafts} from "@/lib/playground-drafts";
 
 import { useState, useRef, useEffect, useCallback } from "react";
 import {
@@ -30,32 +32,20 @@ import {
 } from "lucide-react";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { useToast } from "@/components/ui/Toast";
-import { MODELS, PROVIDERS, MOCK_PROMPTS } from "@/lib/mock-data";
+import { defaults, readPreferences } from "@/lib/playground-preferences";
+import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
 import {
   streamChat,
-  createSession,
+  createSession, updateSession,
   getSessions,
   getSession,
-  getModels,
+  modelKey, getFavourites, getCatalogueModels, getPrompts, type PromptOut,
   createRating,
-  type ModelOut,
+  type CatalogueModel,
   type SessionOut,
   checkHealth,
 } from "@/lib/api-client";
-
-const MOCK_RESPONSES: Record<string, string[]> = {
-  default: [
-    "I'd be happy to help with that. Let me walk you through the key concepts step by step.\n\nFirst, let's understand the fundamental principles at play here. The architecture relies on attention mechanisms that allow the model to weigh the importance of different tokens when generating each output token.\n\nThe transformer's self-attention computes query, key, and value projections for each token, enabling it to capture long-range dependencies far more effectively than recurrent architectures like LSTMs.",
-    "That's a great question. Here's my analysis:\n\n1. **Performance**: The approach scales well with modern hardware due to its parallelizable nature.\n2. **Accuracy**: Empirically, this method achieves state-of-the-art results on most benchmarks.\n3. **Tradeoffs**: Memory usage grows quadratically with sequence length, which is the primary limitation for very long contexts.\n\nI'd recommend starting with the standard implementation and optimizing from there based on your specific constraints.",
-    "Based on the information provided, here is a concise summary:\n\nThe solution involves three main components:\n- **Input preprocessing**: Normalize and tokenize the raw data\n- **Model inference**: Pass tokens through the transformer layers\n- **Output decoding**: Apply temperature sampling to generate diverse outputs\n\nLet me know if you'd like me to dive deeper into any of these steps.",
-  ],
-};
-
-function getRandomResponse() {
-  const arr = MOCK_RESPONSES.default;
-  return arr[Math.floor(Math.random() * arr.length)];
-}
 
 interface Message {
   id: string;
@@ -161,29 +151,27 @@ function ModelSelector({
 }: {
   value: string;
   onChange: (id: string) => void;
-  liveModels: ModelOut[];
+  liveModels: CatalogueModel[];
 }) {
   const [open, setOpen] = useState(false);
 
-  const displayModels = liveModels.length
-    ? liveModels.map((m) => ({
-        id: m.model_id,
+  const { user } = useAuth();
+  const favourites = getFavourites(user?.id);
+  const keys = new Set(favourites.map(modelKey));
+  const options = [...liveModels, ...favourites.filter(f => !liveModels.some(m => modelKey(m) === modelKey(f))).map(f => ({...f, available: false}))];
+  const displayModels = options.filter(m => m.available || keys.has(modelKey(m))).sort((a,b) => Number(keys.has(modelKey(b))) - Number(keys.has(modelKey(a)))).map((m) => ({
+        id: modelKey(m),
+        rawId: m.model_id, available: m.available, favourite: keys.has(modelKey(m)),
         name: m.display_name,
         provider: m.provider_slug,
         icon: m.provider_slug.slice(0, 2).toUpperCase(),
         contextLength: m.context_length ?? 0,
         costIn: m.cost_input_per_1k,
-      }))
-    : MODELS.map((m) => ({
-        id: m.id,
-        name: m.name,
-        provider: m.provider,
-        icon: PROVIDERS.find((p) => p.id === m.provider)?.icon ?? "??",
-        contextLength: m.contextLength,
-        costIn: m.costIn,
       }));
 
-  const model = displayModels.find((m) => m.id === value);
+  const [query, setQuery] = useState("");
+  const matches = displayModels.filter(m=>m.id===value || m.rawId===value);
+  const model = matches.length===1 ? matches[0] : undefined;
 
   return (
     <div className="relative">
@@ -194,7 +182,7 @@ function ModelSelector({
         <span className="glass rounded-md px-1.5 py-0.5 text-[9px] font-bold text-white/40 border border-[rgba(255,255,255,0.08)] tracking-widest">
           {model?.icon ?? "??"}
         </span>
-        {model?.name ?? "Select model"}
+        {model?.name ?? (value ? value + (matches.length>1 ? " · Choose provider" : " · Unavailable") : "Select model")}
         <ChevronDown size={11} className="text-white/40" />
       </button>
       {open && (
@@ -204,10 +192,11 @@ function ModelSelector({
               Select Model
             </p>
           </div>
+          <input aria-label="Search models" placeholder="Search model or provider" value={query} onChange={e => setQuery(e.target.value)} className="w-full px-3 py-2 text-xs" />
           <div className="overflow-y-auto max-h-72">
-            {displayModels.map((m) => (
+            {displayModels.filter(m => [m.provider, m.name, m.id].join(" ").toLowerCase().includes(query.toLowerCase())).map((m) => (
               <button
-                key={m.id}
+                key={m.id} disabled={!m.available}
                 onClick={() => { onChange(m.id); setOpen(false); }}
                 className={cn(
                   "w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-[rgba(255,255,255,0.05)] transition-colors duration-150 border-b border-[rgba(255,255,255,0.04)] last:border-0",
@@ -220,8 +209,8 @@ function ModelSelector({
                 <div>
                   <div className="text-[11px] font-semibold text-white/80">{m.name}</div>
                   <div className="text-[9px] text-white/30 mt-0.5">
-                    {(m.contextLength / 1000).toFixed(0)}K ctx ·{" "}
-                    {m.costIn === 0 ? "Free" : `$${m.costIn}/1K`}
+                    {m.favourite ? "★ " : ""}{m.available ? "Available" : "Unavailable"} · {m.provider} · {m.contextLength ? (m.contextLength / 1000).toFixed(0) + "K ctx" : "Context unknown"} ·{" "}
+                    {m.provider === "ollama-cloud" ? "Cloud plan" : m.costIn === 0 ? "Free" : `$${m.costIn}/1K`}
                   </div>
                 </div>
               </button>
@@ -250,16 +239,16 @@ function PlaygroundPanel({
   onRemove,
   canRemove,
   liveModels,
-  backendLive,
   onBranch,
+  onRated,
   className,
 }: {
   panel: Panel;
   onUpdate: (p: Partial<Panel>) => void;
   onRemove: () => void;
   canRemove: boolean;
-  liveModels: ModelOut[];
-  backendLive: boolean;
+  liveModels: CatalogueModel[];
+  onRated: (id: string, score: 1 | -1) => void;
   onBranch: (msgId: string, newContent: string) => void;
   className?: string;
 }) {
@@ -276,19 +265,18 @@ function PlaygroundPanel({
 
   const lastAssistant = panel.messages.filter((m) => m.role === "assistant").at(-1);
 
+  const feedback = useToast();
+  const [ratingPending, setRatingPending] = useState(false);
   const handleRate = async (msg: Message, score: 1 | -1) => {
-    if (msg.rating === score) return;
-    onUpdate({
-      messages: panel.messages.map((m) =>
-        m.id === msg.id ? { ...m, rating: score } : m
-      ),
-    });
-    if (backendLive && msg.backendId) {
-      try {
-        await createRating(msg.backendId, score);
-      } catch {
-        // silently fail — UI already updated
-      }
+    if (!msg.backendId || ratingPending || msg.rating === score) return;
+    setRatingPending(true);
+    try {
+      await createRating(msg.backendId, score);
+      onRated(msg.id, score);
+    } catch {
+      feedback.toast("Could not save rating. Please retry.", "error");
+    } finally {
+      setRatingPending(false);
     }
   };
 
@@ -431,22 +419,24 @@ function PlaygroundPanel({
                     {msg.content}
                   </p>
                 )}
-                {msg.role === "assistant" && !msg.isStreaming && msg.latency && (
+                {msg.role === "assistant" && !msg.isStreaming && msg.content && (
                   <div className="flex items-center gap-2 mt-3 pt-2.5 border-t border-[rgba(255,255,255,0.06)]">
-                    <MetricPill label="⏱" value={`${msg.latency}ms`} />
-                    <MetricPill label="⬡" value={`${msg.tokens} tok`} />
-                    <MetricPill label="$" value={`${msg.cost?.toFixed(5)}`} />
+                    {msg.latency != null && <MetricPill label="⏱" value={`${msg.latency}ms`} />}
+                    {msg.tokens != null && <MetricPill label="⬡" value={`${msg.tokens} tok`} />}
+                    {msg.cost != null && <MetricPill label="$" value={msg.cost.toFixed(5)} />}
                     <div className="ml-auto flex items-center gap-1">
-                      <button className="text-white/25 hover:text-white/60 transition-colors" onClick={() => navigator.clipboard.writeText(msg.content)}>
+                      <button className="text-white/25 hover:text-white/60 transition-colors" aria-label="Copy response" onClick={async () => {try {await navigator.clipboard.writeText(msg.content);feedback.toast("Response copied", "success");} catch {feedback.toast("Could not copy response", "error");}}}>
                         <Copy size={11} />
                       </button>
                       <button
+                        disabled={ratingPending || !msg.backendId}
                         onClick={() => handleRate(msg, 1)}
                         className={cn("transition-colors", msg.rating === 1 ? "text-white/80" : "text-white/25 hover:text-white/70")}
                       >
                         <ThumbsUp size={11} />
                       </button>
                       <button
+                        disabled={ratingPending || !msg.backendId}
                         onClick={() => handleRate(msg, -1)}
                         className={cn("transition-colors", msg.rating === -1 ? "text-white/80" : "text-white/25 hover:text-white/70")}
                       >
@@ -689,11 +679,15 @@ export default function PlaygroundPage() {
   const [activeTab, setActiveTab] = useState<"chat" | "notes" | "history" | "prompts">("chat");
   const [notes, setNotes] = useState("");
   const [pastSessions, setPastSessions] = useState<SessionOut[]>([]);
+  const { user } = useAuth();
+  const [savedPrompts, setSavedPrompts] = useState<PromptOut[]>([]);
   const [promptSearch, setPromptSearch] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [backendLive, setBackendLive] = useState(false);
-  const [liveModels, setLiveModels] = useState<ModelOut[]>([]);
+  const [preferences, setPreferences] = useState(defaults);
+  const [more, setMore] = useState(false);
+  const [liveModels, setLiveModels] = useState<CatalogueModel[]>([]);
   const [showComparison, setShowComparison] = useState(false);
   const abortControllerRef = useRef<AbortController | null>(null);
 
@@ -802,31 +796,35 @@ export default function PlaygroundPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Enhancement I – inject prompt from prompts page (with variable detection)
   useEffect(() => {
-    const raw = sessionStorage.getItem("llmlab_inject_prompt");
-    if (raw) {
-      try {
-        const { content } = JSON.parse(raw);
-        sessionStorage.removeItem("llmlab_inject_prompt");
-        injectPromptWithVars(content);
-        if (![...content.matchAll(/\{(\w+)\}/g)].length) {
-          toast.toast("Prompt loaded", "success");
-        }
-      } catch {}
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
+    let active = true;
+    getPrompts().then(items => { if (active) setSavedPrompts(items); }).catch(() => { if (active) setSavedPrompts([]); });
+    const prefs = readPreferences(user?.id);
+    setPreferences(prefs);
+    getCatalogueModels().then(models => {
+      if (!active) return;
+      setLiveModels(models);
+      const requested = new URLSearchParams(location.search).get("model");
+      setPanels(current => current.map((panel, index) => {
+        if ((resumed.current && panel.modelId) || panel.messages.length || new URLSearchParams(location.search).has("id")) return panel;
+        const usable = models.filter(m => m.available);
+        const preferred = usable.filter(m => m.provider_slug === prefs.defaultProvider);
+        const provider = new URLSearchParams(location.search).get("provider");
+        const selected = (index === 0 && usable.find(m => (m.model_id === requested || modelKey(m) === requested) && (!provider || m.provider_slug === provider)))
+          || preferred[index] || usable.find(m => modelKey(m) === panel.modelId || m.model_id === panel.modelId) || usable[index] || usable[0];
+        return { ...panel, modelId: selected ? modelKey(selected) : "", temperature: prefs.defaultTemp };
+      }));
+    }).catch(() => { if (active) setLiveModels([]); });
     checkHealth().then((alive) => {
+      if (!active) return;
       setBackendLive(alive);
       if (alive) {
-        getModels().then((ms) => { if (ms.length) setLiveModels(ms); }).catch(() => {});
-        getSessions().then(setPastSessions).catch(() => {});
+
+        getSessions().then(items => { if (active) setPastSessions(items); }).catch(() => {});
       }
     });
-  }, []);
+    return () => { active = false; };
+  }, [user]);
 
   const [panels, setPanels] = useState<Panel[]>([
     { id: "p1", modelId: "claude-3-5-sonnet", messages: [], showSettings: false, showSystem: false, systemPrompt: "", temperature: 0.7, maxTokens: 2048, topP: 0.95 },
@@ -834,20 +832,24 @@ export default function PlaygroundPage() {
   ]);
 
   const updatePanel = (id: string, update: Partial<Panel>) => {
-    setPanels((ps) => ps.map((p) => (p.id === id ? { ...p, ...update } : p)));
+    if (update.modelId && panels.find(p => p.id === id)?.modelId !== update.modelId) stopGeneration();
+    const shared = preferences.syncSettings ? Object.fromEntries(Object.entries(update).filter(([k]) => ["temperature","maxTokens","topP"].includes(k))) : {};
+    setPanels(ps => ps.map(p => ({ ...p, ...(p.id === id ? update : shared) })));
   };
 
   const removePanel = (id: string) => {
+    stopGeneration();
     setPanels((ps) => ps.filter((p) => p.id !== id));
   };
 
   const addPanel = () => {
     if (panels.length >= 4) return;
-    const allModels = liveModels.length ? liveModels.map((m) => m.model_id) : MODELS.map((m) => m.id);
+    const allModels = liveModels.filter(m => m.available).map(modelKey);
+    if (!allModels.length) return;
     const unusedModelId = allModels.find((id) => !panels.some((p) => p.modelId === id)) ?? allModels[0];
     setPanels((ps) => [
       ...ps,
-      { id: `p${Date.now()}`, modelId: unusedModelId, messages: [], showSettings: false, showSystem: false, systemPrompt: "", temperature: 0.7, maxTokens: 2048, topP: 0.95 },
+      { id: `p${Date.now()}`, modelId: unusedModelId, messages: [], showSettings: false, showSystem: false, systemPrompt: "", temperature: preferences.defaultTemp, maxTokens: 2048, topP: 0.95 },
     ]);
   };
 
@@ -865,18 +867,24 @@ export default function PlaygroundPage() {
     );
   };
 
-  const loadPastSession = async (s: SessionOut) => {
+  const sessionRequest = useRef(0);
+  const loadPastSession = useCallback(async (sessionId: number) => {
+    const request = ++sessionRequest.current;
     try {
-      const detail = await getSession(s.id);
+      const detail = await getSession(sessionId);
+      if (request !== sessionRequest.current) return;
+      setNotes(detail.notes ?? "");
       setSessionId(detail.id);
       setSessionName(detail.name);
-      const modelIds = detail.model_ids.length ? detail.model_ids : [panels[0].modelId];
+      const modelIds = [...new Set([...detail.model_ids,...detail.messages.flatMap(m=>m.model_id ? [m.model_id] : [])])];
+      if (!modelIds.length) modelIds.push("");
       const newPanels: Panel[] = modelIds.map((modelId, i) => {
         const panelMessages: Message[] = detail.messages
-          .filter((m) => m.model_id === modelId || m.role === "user")
+          .filter((m) => m.model_id === modelId || (!m.model_id && m.role === "user"))
           .map((m) => ({
             id: String(m.id),
             backendId: m.id,
+            rating: m.rating === 1 || m.rating === -1 ? m.rating : undefined,
             role: m.role as "user" | "assistant",
             content: m.content,
           }));
@@ -892,15 +900,117 @@ export default function PlaygroundPage() {
           topP: 0.95,
         };
       });
-      setPanels(newPanels);
+      const snapshot = detail.workspace;
+      if (snapshot?.panels?.length) {
+        const restored: Panel[] = (snapshot.panels as Panel[]).map(p=>({...p,messages:p.messages.map(m=>({...m,isStreaming:false}))}));
+        for (const panel of newPanels) {
+          const newer = panel.messages.filter(m=>(m.backendId ?? 0)>snapshot.last_message_id);
+          if (!newer.length) continue;
+          const target = restored.find(p=>p.modelId===panel.modelId);
+          if (target) target.messages.push(...newer);
+          else restored.push({...panel,id:"history-"+panel.id,messages:newer});
+        }
+        setPanels(restored);
+      } else setPanels(newPanels);
+      setPrompt(snapshot?.prompt ?? "");
+      setAttachedImage(snapshot?.image ?? null);
+      window.history.replaceState(null,"","?id="+detail.id);
       setActiveTab("chat");
     } catch {
-      // silently fail
+      if (request !== sessionRequest.current) return;
+      toast.toast("Could not open session", "error");
     }
-  };
+  }, [toast.toast]);
+
+  const draftKey = "playground-work:"+ (user?.id ?? "guest");
+  const [draftReady,setDraftReady] = useState(false);
+  const draftId = useRef("");
+  const draftPrefix = draftKey+":";
+  const [otherDrafts,setOtherDrafts] = useState<{key:string;name:string}[]>([]);
+  const [incoming,setIncoming] = useState("");
+  const [draftStatus,setDraftStatus] = useState("");
+  type Workspace = {panels:Panel[];prompt:string;notes:string;sessionName:string;sessionId:number|null;attachedImage:string|null};
+  const resumed = useRef(false);
+  const [draftError,setDraftError] = useState(false);
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const id = Number(params.get("id"));
+    let active = true;
+    async function restore() {
+      try {
+        const raw = sessionStorage.getItem(draftKey);
+        const explicit = ["new","session","model","id"].some(k=>params.has(k));
+        const last = sessionStorage.getItem(draftKey+":active");
+        const requested = params.get("draft");
+        const pick = requested && requested.startsWith(draftPrefix) ? requested : last;
+        let draft = pick ? await readDraft<Workspace>(pick) : raw && JSON.parse(raw);
+        if (!active) return;
+        const reuse = draft && (!explicit || (id && draft.sessionId===id));
+        draftId.current = reuse && pick ? pick : draftPrefix+crypto.randomUUID();
+        sessionStorage.setItem(draftKey+":active",draftId.current);
+        if (!reuse) draft = undefined;
+        const summaries = (await listDrafts(draftPrefix)).filter(d => d.key !== draftId.current);
+        if (!active) return;
+        setOtherDrafts(summaries);
+        if (!active) return;
+        if (draft?.panels?.length && !["session","model","new"].some(k=>params.has(k)) && (!id || draft.sessionId === id)) {
+          resumed.current = true;
+          setPanels(draft.panels.map((p:Panel)=>({...p,messages:p.messages.map(m=>({...m,isStreaming:false}))})));
+          setPrompt(draft.prompt);setNotes(draft.notes);setSessionName(draft.sessionName);
+          setSessionId(draft.sessionId);setAttachedImage(draft.attachedImage);
+          return;
+        }
+        if (user && Number.isSafeInteger(id) && id > 0) await loadPastSession(id);
+        if (params.has("new")) window.history.replaceState(null,"","/playground");
+      } finally {if(active)setDraftReady(true);}
+    }
+    restore().catch(()=>setDraftError(true));
+    return () => { active=false; sessionRequest.current++; };
+  }, [draftKey,user,loadPastSession]);
+
+  const pendingDraft = useRef<Workspace|null>(null);
+  const flushDraft = useCallback(() => {
+    const value = pendingDraft.current;
+    if (!value || !draftId.current) return;
+    pendingDraft.current=null;
+    writeDraft(draftId.current,value).then(()=>{setDraftStatus("Draft saved on device");setDraftError(false);})
+      .catch(()=>setDraftError(true));
+  },[]);
+  useEffect(()=>{
+    window.addEventListener("pagehide",flushDraft);
+    return ()=>{window.removeEventListener("pagehide",flushDraft);abortControllerRef.current?.abort();flushDraft();};
+  },[flushDraft]);
+  useEffect(()=>{
+    if (!draftReady) return;
+    pendingDraft.current={panels,prompt,notes,sessionName,sessionId,attachedImage};
+    setDraftStatus("Saving draft…");
+    if (!sending) {flushDraft();return;}
+
+  },[draftReady,panels,prompt,notes,sessionName,sessionId,attachedImage,sending,flushDraft]);
+  useEffect(()=>{if (!sending) return;const timer=setInterval(flushDraft,500);return ()=>clearInterval(timer);},[sending,flushDraft]);
+  // Enhancement I – inject prompt from prompts page (with variable detection)
+  useEffect(() => {
+    if (!draftReady) return;
+    const raw = sessionStorage.getItem(promptTransferKey());
+    if (raw) {
+      try {
+        const { content } = JSON.parse(raw);
+        sessionStorage.removeItem(promptTransferKey());
+        if (prompt.trim()) {setIncoming(content);return;}
+        injectPromptWithVars(content);
+        if (![...content.matchAll(/\{(\w+)\}/g)].length) {
+          toast.toast("Prompt loaded", "success");
+        }
+      } catch {}
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftReady]);
 
   const sendMessage = useCallback(async () => {
-    if (!prompt.trim() || sending) return;
+    if ((!prompt.trim() && !attachedImage) || sending) return;
+    if (!liveModels.length) { toast.toast("Model catalogue unavailable", "error"); return; }
+    const chosen = (id: string) => {const matches=liveModels.filter(m=>m.available && (modelKey(m)===id || m.model_id===id));return matches.length===1 ? matches[0] : undefined;};
+    if (panels.some(p => !chosen(p.modelId))) { toast.toast("Select a model from a connected provider in each panel", "error"); return; }
     const userMsg = prompt.trim();
     const imageSnapshot = attachedImage;
     setPrompt("");
@@ -937,13 +1047,15 @@ export default function PlaygroundPage() {
     );
 
     let activeSessionId = sessionId;
-    if (backendLive && !activeSessionId) {
+    if (preferences.autoSave && backendLive && !activeSessionId) {
       try {
         const s = await createSession(sessionName, panelSnapshot.map((p) => p.modelId));
         setSessionId(s.id);
         activeSessionId = s.id;
+        setPastSessions(items=>[s,...items]);
+        window.history.replaceState(null,"","?id="+s.id);
       } catch {
-        // continue without session persistence
+        toast.toast("Autosave failed. Use Save session to keep this conversation.","error");
       }
     }
 
@@ -951,21 +1063,33 @@ export default function PlaygroundPage() {
 
     panelSnapshot.forEach((panel) => {
       const { msgId } = streamingIds.find((s) => s.panelId === panel.id)!;
-      const historyMessages = panel.messages.map((m) => ({ role: m.role, content: m.content }));
+      const toChatMessage = (m: Message) => ({
+        role: m.role,
+        content: m.imageUrl ? [
+          { type: "text" as const, text: m.content },
+          { type: "image_url" as const, image_url: { url: m.imageUrl } },
+        ] : m.content,
+      });
+      let buffered = "";
+      const historyMessages = panel.messages.map(toChatMessage);
       const systemMessages = panel.systemPrompt.trim()
         ? [{ role: "system" as const, content: panel.systemPrompt.trim() }]
         : [];
 
-      if (backendLive) {
+      {
         streamChat({
-          sessionId: activeSessionId ?? undefined,
-          modelId: panel.modelId,
-          messages: [...systemMessages, ...historyMessages, { role: "user", content: userMsg }],
+          sessionId: preferences.autoSave ? activeSessionId ?? undefined : undefined,
+          modelId: chosen(panel.modelId)!.model_id,
+          providerSlug: chosen(panel.modelId)!.provider_slug,
+          selectionId: panel.modelId,
+          messages: [...systemMessages, ...historyMessages, toChatMessage(userMsgObj)],
           temperature: panel.temperature,
           maxTokens: panel.maxTokens,
           topP: panel.topP,
           signal: controller.signal,
           onDelta: (delta) => {
+            if(controller.signal.aborted) return;
+            if (!preferences.streaming) { buffered += delta; return; }
             setPanels((ps) =>
               ps.map((p) =>
                 p.id === panel.id
@@ -975,6 +1099,7 @@ export default function PlaygroundPage() {
             );
           },
           onDone: (meta) => {
+            if(controller.signal.aborted) return;
             setPanels((ps) =>
               ps.map((p) =>
                 p.id === panel.id
@@ -982,7 +1107,7 @@ export default function PlaygroundPage() {
                       ...p,
                       messages: p.messages.map((m) =>
                         m.id === msgId
-                          ? { ...m, isStreaming: false, latency: meta.latency_ms, tokens: meta.input_tokens + meta.output_tokens, cost: (meta.input_tokens + meta.output_tokens) * 0.000015 }
+                          ? { ...m, isStreaming: false, backendId: meta.message_id, content: preferences.streaming ? m.content : buffered, latency: meta.latency_ms, tokens: meta.input_tokens + meta.output_tokens, cost: meta.cost_usd }
                           : m
                       ),
                     }
@@ -993,6 +1118,7 @@ export default function PlaygroundPage() {
             if (completedCount === panelSnapshot.length) setSending(false);
           },
           onError: (err) => {
+            if(controller.signal.aborted) return;
             if (err.name === "AbortError") return;
             setPanels((ps) =>
               ps.map((p) =>
@@ -1005,44 +1131,25 @@ export default function PlaygroundPage() {
             if (completedCount === panelSnapshot.length) setSending(false);
           },
         });
-      } else {
-        const fullResponse = getRandomResponse();
-        const latency = 1400 + Math.random() * 500;
-        let charIdx = 0;
-        const interval = setInterval(() => {
-          if (controller.signal.aborted) { clearInterval(interval); return; }
-          charIdx += Math.floor(Math.random() * 5) + 2;
-          const current = fullResponse.slice(0, charIdx);
-          setPanels((ps) =>
-            ps.map((p) =>
-              p.id === panel.id
-                ? { ...p, messages: p.messages.map((m) => m.id === msgId ? { ...m, content: current } : m) }
-                : p
-            )
-          );
-          if (charIdx >= fullResponse.length) {
-            clearInterval(interval);
-            setPanels((ps) =>
-              ps.map((p) =>
-                p.id === panel.id
-                  ? {
-                      ...p,
-                      messages: p.messages.map((m) =>
-                        m.id === msgId
-                          ? { ...m, content: fullResponse, isStreaming: false, latency: Math.round(latency), tokens: Math.round(fullResponse.length / 4), cost: parseFloat(((fullResponse.length / 4) * 0.000015).toFixed(6)) }
-                          : m
-                      ),
-                    }
-                  : p
-              )
-            );
-            completedCount++;
-            if (completedCount === panelSnapshot.length) setSending(false);
-          }
-        }, 28);
       }
     });
-  }, [prompt, attachedImage, sending, panels, backendLive, sessionId, sessionName]);
+  }, [prompt, attachedImage, sending, panels, backendLive, sessionId, sessionName, liveModels, preferences, toast]);
+
+  const [saving,setSaving] = useState(false);
+  async function saveWork() {
+    if (!user) {toast.toast("Sign in to save this session","error");return;}
+    setSaving(true);
+    try {
+      const ids = panels.map(p=>p.modelId);
+      const id = sessionId ?? (await createSession(sessionName,ids)).id;
+      setSessionId(id);
+      const saved = await updateSession(id,{name:sessionName,notes,model_ids:ids,workspace:{panels,prompt,image:attachedImage}});
+      setPastSessions(items=>[saved,...items.filter(s=>s.id!==id)]);
+      window.history.replaceState(null,"","?id="+id);
+      toast.toast("Session saved","success");
+    } catch {toast.toast("Could not save session. Your work is still open.","error");}
+    finally {setSaving(false);}
+  }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -1136,7 +1243,11 @@ export default function PlaygroundPage() {
               Compare
             </button>
           )}
-          {/* Enhancement J – share button */}
+          {incoming && <div>Incoming prompt <button onClick={()=>{injectPromptWithVars(prompt+"\n\n"+incoming);setIncoming("");}}>Append</button> <button onClick={()=>{injectPromptWithVars(incoming);setIncoming("");}}>Replace</button></div>}
+          <small>{draftStatus}</small>
+          {draftError && <span role="alert">Draft storage unavailable. Use Save session.</span>}
+          <button disabled={sending || saving} onClick={saveWork} className="glass rounded-xl px-3 py-2 text-xs">{saving ? "Saving…" : "Save session"}</button>
+          <button disabled={sending || saving} onClick={()=>{setActiveTab("history");getSessions().then(setPastSessions).catch(()=>toast.toast("Could not load history","error"));}} className="glass rounded-xl px-3 py-2 text-xs">Session history</button>
           <button
             onClick={shareSession}
             className="hidden sm:flex glass rounded-xl p-2 border border-[rgba(255,255,255,0.08)] hover:border-[rgba(255,255,255,0.2)] text-white/40 hover:text-white/70 transition-all duration-200"
@@ -1151,9 +1262,11 @@ export default function PlaygroundPage() {
           >
             <Download size={13} />
           </button>
-          <button className="hidden sm:flex glass rounded-xl p-2 border border-[rgba(255,255,255,0.08)] hover:border-[rgba(255,255,255,0.2)] text-white/40 hover:text-white/70 transition-all duration-200" title="More">
-            <MoreHorizontal size={13} />
-          </button>
+          <div className="relative"><button aria-label="More actions" aria-expanded={more} onClick={() => setMore(!more)} className="glass rounded-xl p-2"><MoreHorizontal size={14}/></button>
+            {more && <div className="surface absolute right-0 z-50 w-44 rounded-xl p-3 space-y-2 text-sm">
+              <a className="block" href="/favourites">Favourite models</a>
+              <button onClick={() => {setActiveTab("notes"); setMore(false);}}>Session notes</button>
+            </div>}</div>
         </div>
       </div>
 
@@ -1194,11 +1307,12 @@ export default function PlaygroundPage() {
             >
               <PlaygroundPanel
                 panel={panel}
+                onRated={(id, score) => setPanels(current => current.map(p => p.id === panel.id
+                  ? { ...p, messages: p.messages.map(m => m.id === id ? { ...m, rating: score } : m) } : p))}
                 onUpdate={(u) => updatePanel(panel.id, u)}
                 onRemove={() => removePanel(panel.id)}
                 canRemove={panels.length > 1}
                 liveModels={liveModels}
-                backendLive={backendLive}
                 onBranch={handleBranch}
                 className="flex-1"
               />
@@ -1245,7 +1359,7 @@ export default function PlaygroundPage() {
               </div>
             </div>
             <div className="flex-1 overflow-y-auto">
-              {MOCK_PROMPTS.filter((p) => {
+              {savedPrompts.filter((p) => {
                 const q = promptSearch.toLowerCase();
                 return !q || p.title.toLowerCase().includes(q) || p.body.toLowerCase().includes(q);
               }).map((p) => {
@@ -1268,6 +1382,7 @@ export default function PlaygroundPage() {
                       </div>
                       <button
                         onClick={() => {
+                          if (prompt.trim()) {setIncoming(p.body);setActiveTab("chat");return;}
                           injectPromptWithVars(p.body);
                           setActiveTab("chat");
                           if (!p.body.match(/\{(\w+)\}/g)) {
@@ -1296,6 +1411,7 @@ export default function PlaygroundPage() {
               </button>
             </div>
             <div className="flex-1 overflow-y-auto">
+              {otherDrafts.map(({key,name})=><a className="block px-4 py-2 underline" key={key} href={"/playground?draft="+encodeURIComponent(key)}>Device draft · {name}</a>)}
               {pastSessions.length === 0 ? (
                 <div className="flex flex-col items-center justify-center h-full text-white/25 p-4 text-center">
                   <Clock size={20} className="mb-2 opacity-40" />
@@ -1306,7 +1422,7 @@ export default function PlaygroundPage() {
                 pastSessions.map((s) => (
                   <button
                     key={s.id}
-                    onClick={() => loadPastSession(s)}
+                    onClick={() => window.location.assign("/playground?id="+s.id)}
                     className="w-full text-left px-4 py-3 border-b border-[rgba(255,255,255,0.04)] hover:bg-[rgba(255,255,255,0.04)] transition-colors group"
                   >
                     <div className="text-[11px] font-semibold text-white/70 group-hover:text-white/90 truncate">{s.name}</div>

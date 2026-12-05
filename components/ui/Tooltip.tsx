@@ -31,7 +31,7 @@ export function Tooltip({
   width = 200,
 }: TooltipProps) {
   return (
-    <span className="relative inline-flex group">
+    <span tabIndex={0} className="relative inline-flex group/hint">
       {children ?? (
         <Info
           size={12}
@@ -43,9 +43,9 @@ export function Tooltip({
         style={{ width: `${width}px` }}
         className={[
           "pointer-events-none absolute z-50 px-3 py-2 rounded-xl",
-          "bg-[rgba(10,10,14,0.88)] backdrop-blur-md border border-white/10",
+          "surface backdrop-blur-md border border-white/10",
           "text-[11px] text-white/90 leading-relaxed whitespace-normal",
-          "invisible opacity-0 group-hover:visible group-hover:opacity-100",
+          "invisible opacity-0 group-hover/hint:visible group-hover/hint:opacity-100 group-focus/hint:visible group-focus/hint:opacity-100",
           "transition-opacity duration-200",
           positionClasses(side),
         ].join(" ")}

@@ -3,6 +3,7 @@ from pydantic import BaseModel
 
 
 class MessageOut(BaseModel):
+    rating: int | None = None
     id: int
     role: str
     content: str
@@ -18,6 +19,7 @@ class SessionCreate(BaseModel):
 
 
 class SessionUpdate(BaseModel):
+    workspace: dict | None = None
     name: str | None = None
     notes: str | None = None
     model_ids: list[str] | None = None
@@ -36,10 +38,13 @@ class SessionOut(BaseModel):
 
 
 class SessionDetailOut(SessionOut):
+    workspace: dict | None = None
     messages: list[MessageOut]
 
 
 class ChatRequest(BaseModel):
+    selection_id: str | None = None
+    provider_slug: str | None = None
     session_id: int | None = None
     model_id: str
     messages: list[dict]  # [{"role": "user"|"assistant", "content": "..."}]

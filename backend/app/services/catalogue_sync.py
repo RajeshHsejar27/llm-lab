@@ -17,11 +17,11 @@ logger = logging.getLogger(__name__)
 TIMEOUT = httpx.Timeout(20.0)
 
 
-async def _fetch_openrouter_models(api_key: str) -> list[dict]:
+async def _fetch_openrouter_models(api_key: str | None) -> list[dict]:
     async with httpx.AsyncClient(timeout=TIMEOUT) as client:
         r = await client.get(
             "https://openrouter.ai/api/v1/models",
-            headers={"Authorization": f"Bearer {api_key}"},
+            headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
         )
         r.raise_for_status()
     models = []
@@ -178,7 +178,7 @@ async def sync_provider_models(
     Returns count of models upserted.
     """
     try:
-        if provider.slug == "openrouter" and api_key_plain:
+        if provider.slug == "openrouter":
             models_data = await _fetch_openrouter_models(api_key_plain)
         elif provider.slug == "openai" and api_key_plain:
             models_data = await _fetch_openai_models(api_key_plain)

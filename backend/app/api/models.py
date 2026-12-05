@@ -6,6 +6,7 @@ from ..core.deps import get_current_user
 from ..models.user import User
 from ..models.llm_model import LlmModel
 from ..models.provider import Provider
+from ..models.api_key import ApiKey, key_expired
 from ..schemas.model import ModelOut
 
 router = APIRouter(prefix="/models", tags=["models"])
@@ -23,6 +24,10 @@ async def list_models(
         Provider, LlmModel.provider_id == Provider.id
     ).where(LlmModel.is_active == True)  # noqa: E712
 
+    keys = (await db.scalars(select(ApiKey).where(
+        ApiKey.user_id == current_user.id, ApiKey.is_valid.is_(True)))).all()
+    allowed = [key.provider_id for key in keys if not await key_expired(key, db)]
+    query = query.where(Provider.id.in_(allowed), Provider.slug.notin_(["ollama", "ollama-cloud"]))
     if provider:
         query = query.where(Provider.slug == provider)
     if free_only:

@@ -9,6 +9,7 @@ class ProviderOut(BaseModel):
     description: str | None
     icon: str | None
     base_url: str | None
+    docs_url: str | None = None
     model_count: int = 0
     is_configured: bool = False
     is_valid: bool = False
@@ -19,6 +20,7 @@ class ProviderOut(BaseModel):
 
 class ConfigureProviderRequest(BaseModel):
     api_key: str
+    validate_only: bool = False
     base_url_override: str | None = None
     alias: str | None = None
 

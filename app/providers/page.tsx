@@ -16,10 +16,12 @@ import {
   Loader2,
   RotateCcw,
 } from "lucide-react";
+import AuthModal from "@/components/auth/AuthModal";
+import { useAuth } from "@/lib/auth-context";
 import { InfoTip } from "@/components/ui/Tooltip";
-import { PROVIDERS as MOCK_PROVIDERS } from "@/lib/mock-data";
+
 import {
-  getProviders,
+  getProviders, getToken,
   configureProvider,
   validateProviderKey,
   revokeProviderKey,
@@ -34,7 +36,8 @@ type ProviderVM = {
   name: string;
   description: string;
   icon: string;
-  status: "connected" | "warning" | "disconnected";
+  docsUrl?: string | null;
+  status: "connected" | "unchecked" | "failed" | "disconnected";
   modelCount: number;
   isConfigured: boolean;
   slug: string;
@@ -49,26 +52,12 @@ function toVM(p: ProviderOut): ProviderVM {
     name: p.display_name,
     description: p.description ?? "",
     icon: p.icon ?? p.display_name.slice(0, 2).toUpperCase(),
-    status: p.is_valid ? "connected" : p.is_configured ? "warning" : "disconnected",
+    docsUrl: p.docs_url,
+    status: p.is_valid ? "connected" : !p.is_configured ? "disconnected" : p.last_validated_at ? "failed" : "unchecked",
     modelCount: p.model_count,
     isConfigured: p.is_configured,
     baseUrl: p.base_url,
     lastValidatedAt: p.last_validated_at,
-  };
-}
-
-function toVMFromMock(p: (typeof MOCK_PROVIDERS)[0]): ProviderVM {
-  return {
-    id: p.id,
-    slug: p.id,
-    name: p.name,
-    description: (p as { description?: string }).description ?? "",
-    icon: p.icon,
-    status: p.status as ProviderVM["status"],
-    modelCount: p.modelCount,
-    isConfigured: p.status === "connected",
-    baseUrl: null,
-    lastValidatedAt: null,
   };
 }
 
@@ -79,10 +68,11 @@ function StatusBadge({ status }: { status: ProviderVM["status"] }) {
         <CheckCircle size={10} className="text-white/90" /> Connected
       </span>
     );
-  if (status === "warning")
+  if (status === "unchecked") return <span className="text-xs text-white/60">Saved · unchecked</span>;
+  if (status === "failed")
     return (
       <span className="flex items-center gap-1.5 text-[10px] font-semibold text-yellow-300/70 glass rounded-lg px-2 py-1 border border-yellow-300/20">
-        <AlertTriangle size={10} className="text-yellow-300/80" /> Warning
+        <AlertTriangle size={10} className="text-yellow-300/80" /> Validation failed
       </span>
     );
   return (
@@ -104,7 +94,7 @@ function ProviderCard({ p, onConfigure }: { p: ProviderVM; onConfigure: (p: Prov
             className={`w-2 h-2 rounded-full ${
               p.status === "connected"
                 ? "status-connected"
-                : p.status === "warning"
+                : p.status === "failed"
                 ? "status-warning"
                 : "status-error"
             } ${p.status === "connected" ? "animate-pulse-slow" : ""}`}
@@ -119,7 +109,7 @@ function ProviderCard({ p, onConfigure }: { p: ProviderVM; onConfigure: (p: Prov
       </div>
 
       <div className="flex items-center justify-between pt-1 border-t border-[rgba(255,255,255,0.06)]">
-        <span className="text-[11px] text-white/40 font-medium">{p.modelCount} models</span>
+        <span className="text-[11px] text-white/40 font-medium">{p.status === "connected" ? `${p.modelCount} catalogued models` : "—"}</span>
         <button
           onClick={() => onConfigure(p)}
           className="glass rounded-xl px-3.5 py-2 text-[11px] font-semibold text-white/70 hover:text-white border border-[rgba(255,255,255,0.1)] hover:border-[rgba(255,255,255,0.25)] hover:bg-[rgba(255,255,255,0.07)] transition-all duration-200 flex items-center gap-1.5"
@@ -135,14 +125,13 @@ function ConfigureDrawer({
   provider,
   onClose,
   onSaved,
-  useLive,
 }: {
   provider: ProviderVM;
   onClose: () => void;
   onSaved: () => void;
-  useLive: boolean;
 }) {
   const [showKey, setShowKey] = useState(false);
+  const [localAuth, setLocalAuth] = useState(false);
   const [key, setKey] = useState("");
   const [baseUrl, setBaseUrl] = useState(provider.baseUrl ?? "");
   const [validating, setValidating] = useState(false);
@@ -153,17 +142,15 @@ function ConfigureDrawer({
 
   const handleValidate = async () => {
     setValidating(true);
+    setError("");
     setValidated(null);
-    if (!useLive) {
-      setTimeout(() => {
-        setValidating(false);
-        setValidated({ ok: true, msg: "214 models accessible" });
-      }, 1400);
-      return;
-    }
     try {
-      const res = await validateProviderKey(provider.slug);
-      setValidated({ ok: res.is_valid, msg: res.message });
+      const draft = key.trim() || !provider.isConfigured || baseUrl !== (provider.baseUrl ?? "");
+      const res = draft
+        ? await configureProvider(provider.slug, key.trim(), baseUrl || undefined, true)
+        : await validateProviderKey(provider.slug);
+      setValidated({ ok: res.is_valid, msg: draft ? `${res.message}. Save to connect.` : res.message });
+      if (!draft) onSaved();
     } catch (e) {
       setValidated({ ok: false, msg: e instanceof ApiError ? e.detail : "Validation failed" });
     } finally {
@@ -171,20 +158,23 @@ function ConfigureDrawer({
     }
   };
 
+  useEffect(() => {
+    if (provider.slug === "ollama") void handleValidate();
+  }, [provider.slug]);
+
   const handleSave = async () => {
-    if (!key && !provider.isConfigured) {
+    if (provider.slug !== "ollama" && !key.trim() && (!provider.isConfigured || baseUrl !== (provider.baseUrl ?? ""))) {
       setError("Please enter an API key");
       return;
     }
     setSaving(true);
     setError("");
-    if (!useLive) {
-      setTimeout(() => { setSaving(false); onSaved(); onClose(); }, 600);
-      return;
-    }
     try {
-      if (key) {
-        await configureProvider(provider.slug, key, baseUrl || undefined);
+      if (key.trim() || provider.slug === "ollama") {
+        await configureProvider(provider.slug, key.trim(), baseUrl || undefined);
+      } else {
+        const result = await validateProviderKey(provider.slug);
+        if (!result.is_valid) { setError(result.message); onSaved(); return; }
       }
       onSaved();
       onClose();
@@ -197,10 +187,6 @@ function ConfigureDrawer({
 
   const handleRevoke = async () => {
     setRevoking(true);
-    if (!useLive) {
-      setTimeout(() => { setRevoking(false); onSaved(); onClose(); }, 600);
-      return;
-    }
     try {
       await revokeProviderKey(provider.slug);
       onSaved();
@@ -239,16 +225,18 @@ function ConfigureDrawer({
         <div className="flex-1 overflow-y-auto px-6 py-6 space-y-6">
           <div>
             <label className="text-[11px] font-semibold text-white/50 uppercase tracking-widest mb-2.5 flex items-center gap-2">
-              <Key size={11} /> API Key
+              {provider.slug === "ollama" ? "Local Ollama connection" : <><Key size={11} /> API Key</>}
             </label>
+            {provider.slug === "ollama" && <div className="text-xs mb-3 space-y-2"><p>Local Ollama connects using its server address. Save to enable its installed models for this account.</p><label className="flex gap-2"><input type="checkbox" checked={localAuth} onChange={e=>{setLocalAuth(e.target.checked);setKey("");}}/>My server requires authentication</label></div>}
             <div className="flex gap-2">
-              <div className="flex-1 flex items-center glass rounded-xl px-3.5 py-3 border border-[rgba(255,255,255,0.1)] focus-within:border-[rgba(255,255,255,0.25)] transition-all duration-200">
+              {(provider.slug !== "ollama" || localAuth) && <div className="flex-1 flex items-center glass rounded-xl px-3.5 py-3 border border-[rgba(255,255,255,0.1)] focus-within:border-[rgba(255,255,255,0.25)] transition-all duration-200">
                 <input
                   type={showKey ? "text" : "password"}
                   value={key}
-                  onChange={(e) => setKey(e.target.value)}
+                  disabled={saving || validating || revoking}
+                  onChange={(e) => { setKey(e.target.value); setValidated(null); setError(""); }}
                   className="flex-1 bg-transparent text-[12px] text-white/80 font-mono outline-none placeholder-white/20"
-                  placeholder={provider.isConfigured ? "••••••••••••••••••••" : "Enter API key..."}
+                  placeholder={provider.slug === "ollama" && !provider.isConfigured ? "Leave empty for local Ollama" : provider.isConfigured ? "••••••••••••••••••••" : "Enter API key..."}
                 />
                 <button
                   onClick={() => setShowKey(!showKey)}
@@ -256,14 +244,14 @@ function ConfigureDrawer({
                 >
                   {showKey ? <EyeOff size={13} /> : <Eye size={13} />}
                 </button>
-              </div>
+              </div>}
               <button
                 onClick={handleValidate}
-                disabled={validating}
+                disabled={validating || saving || revoking}
                 className="glass-md rounded-xl px-3.5 py-3 text-[11px] font-semibold text-white/80 border border-[rgba(255,255,255,0.14)] hover:border-white/30 hover:text-white transition-all duration-200 flex items-center gap-1.5 whitespace-nowrap"
               >
                 {validating ? <RefreshCw size={12} className="animate-spin" /> : <CheckCircle size={12} />}
-                {validating ? "Checking..." : "Validate"}
+                {validating ? "Checking..." : provider.slug === "ollama" ? "Detect server and models" : "Validate"}
               </button>
             </div>
             {validated?.ok && (
@@ -284,30 +272,13 @@ function ConfigureDrawer({
             <input
               type="url"
               value={baseUrl}
-              onChange={(e) => setBaseUrl(e.target.value)}
+              disabled={saving || validating || revoking}
+              onChange={(e) => { setBaseUrl(e.target.value); setValidated(null); setError(""); }}
               className="w-full glass rounded-xl px-3.5 py-3 text-[12px] text-white/70 font-mono border border-[rgba(255,255,255,0.1)] focus:border-[rgba(255,255,255,0.25)] outline-none transition-all duration-200 bg-transparent"
             />
           </div>
 
-          <a href="#" className="flex items-center gap-2 text-[11px] text-white/35 hover:text-white/70 transition-colors duration-200">
-            <ExternalLink size={11} /> View {provider.name} API documentation
-          </a>
-
-          <div className="glass rounded-2xl p-4 border border-[rgba(255,255,255,0.07)] space-y-3">
-            <div className="text-[10px] font-semibold text-white/30 uppercase tracking-widest mb-3">Connection Stats</div>
-            {[
-              { label: "Models available", value: String(provider.modelCount) },
-              { label: "Avg latency", value: "1.82s" },
-              { label: "Requests today", value: "48" },
-              { label: "Tokens today", value: "184K" },
-              { label: "Cost today", value: "$1.24" },
-            ].map((stat) => (
-              <div key={stat.label} className="flex justify-between items-center">
-                <span className="text-[11px] text-white/40">{stat.label}</span>
-                <span className="text-[11px] font-semibold text-white/70 font-mono">{stat.value}</span>
-              </div>
-            ))}
-          </div>
+          {provider.docsUrl && <a href={provider.docsUrl} target="_blank" rel="noreferrer" className="text-xs text-white/60">View {provider.name} API documentation</a>}
 
           {error && (
             <p className="text-[11px] text-red-300/70 bg-red-400/10 border border-red-400/20 rounded-lg px-3 py-2">
@@ -319,7 +290,7 @@ function ConfigureDrawer({
         <div className="px-6 py-4 border-t border-[rgba(255,255,255,0.07)] flex items-center justify-between gap-3">
           <button
             onClick={handleRevoke}
-            disabled={revoking || !provider.isConfigured}
+            disabled={saving || validating || revoking || !provider.isConfigured}
             className="flex items-center gap-2 text-[11px] text-white/30 hover:text-red-300/70 transition-colors duration-200 disabled:opacity-30"
           >
             {revoking ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />}
@@ -334,7 +305,7 @@ function ConfigureDrawer({
             </button>
             <button
               onClick={handleSave}
-              disabled={saving}
+              disabled={saving || validating || revoking}
               className="glass-md rounded-xl px-4 py-2.5 text-[12px] font-semibold text-white border border-[rgba(255,255,255,0.18)] hover:bg-white/10 hover:border-white/30 transition-all duration-200 flex items-center gap-1.5"
             >
               {saving && <Loader2 size={12} className="animate-spin" />}
@@ -347,85 +318,16 @@ function ConfigureDrawer({
   );
 }
 
-const PROVIDER_HEALTH = [
-  { slug: "anthropic",  name: "Anthropic",  icon: "AN", uptime: 99.9, avgLatency: 1240, sparkline: [120,145,118,130,125,140,155,122,118,135,128,142,119,131,127,138,122,145,119,128] },
-  { slug: "openai",     name: "OpenAI",     icon: "OA", uptime: 99.4, avgLatency: 920,  sparkline: [90,105,138,112,95,88,102,91,87,94,108,160,145,118,92,88,95,104,91,87] },
-  { slug: "openrouter", name: "OpenRouter", icon: "OR", uptime: 98.1, avgLatency: 2100, sparkline: [180,210,195,280,190,185,220,380,290,215,195,185,210,195,185,190,280,220,185,190] },
-  { slug: "groq",       name: "Groq",       icon: "GR", uptime: 99.8, avgLatency: 380,  sparkline: [35,38,36,42,37,35,36,35,37,36,35,36,35,42,37,35,36,35,37,35] },
-  { slug: "ollama",     name: "Ollama",     icon: "OL", uptime: 95.2, avgLatency: 3800, sparkline: [320,450,580,310,720,1200,680,410,295,310,480,620,310,290,890,580,410,295,310,450] },
-];
-
-function Sparkline({ data, color = "rgba(255,255,255,0.5)" }: { data: number[]; color?: string }) {
-  const max = Math.max(...data);
-  const min = Math.min(...data);
-  const range = max - min || 1;
-  const w = 120, h = 28;
-  const points = data.map((v, i) =>
-    `${(i / (data.length - 1)) * w},${h - ((v - min) / range) * (h - 4) - 2}`
-  ).join(" ");
-  return (
-    <svg width={w} height={h} className="overflow-visible">
-      <polyline points={points} fill="none" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function ProviderHealthSection() {
-  return (
-    <div className="mt-8 glass rounded-2xl border border-[rgba(255,255,255,0.08)] animate-slide-up">
-      <div className="flex items-center justify-between px-5 py-4 border-b border-[rgba(255,255,255,0.06)]">
-        <div>
-          <div className="text-[13px] font-semibold text-white">Provider Health</div>
-          <div className="text-[10px] text-white/35 mt-0.5">Uptime and response latency — last 24 hours</div>
-        </div>
-        <div className="text-[10px] text-white/25 glass rounded-lg px-3 py-1.5 border border-[rgba(255,255,255,0.07)]">
-          Mock data · refreshes on backend connection
-        </div>
-      </div>
-      <table className="w-full">
-        <thead>
-          <tr className="border-b border-[rgba(255,255,255,0.04)]">
-            {["Provider", "Uptime", "Avg Latency", "24h Trend"].map((h) => (
-              <th key={h} className="px-5 py-3 text-left text-[10px] font-semibold text-white/25 tracking-widest uppercase">{h}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {PROVIDER_HEALTH.map((p) => {
-            const uptimeColor = p.uptime >= 99.5 ? "text-emerald-400" : p.uptime >= 98 ? "text-yellow-400" : "text-red-400";
-            const latencyColor = p.avgLatency <= 500 ? "text-emerald-400" : p.avgLatency <= 2000 ? "text-yellow-400" : "text-red-400";
-            const dotColor = p.uptime >= 99.5 ? "bg-emerald-400" : p.uptime >= 98 ? "bg-yellow-400" : "bg-red-400";
-            const sparkColor = p.uptime >= 99.5 ? "rgba(52,211,153,0.7)" : p.uptime >= 98 ? "rgba(251,191,36,0.7)" : "rgba(248,113,113,0.7)";
-            return (
-              <tr key={p.slug} className="border-b border-[rgba(255,255,255,0.04)] last:border-0 hover:bg-[rgba(255,255,255,0.02)] transition-colors">
-                <td className="px-5 py-4">
-                  <div className="flex items-center gap-3">
-                    <div className={`w-2 h-2 rounded-full shrink-0 ${dotColor}`} />
-                    <span className="glass rounded-md px-1.5 py-0.5 text-[9px] font-bold text-white/50 border border-[rgba(255,255,255,0.08)] tracking-widest">{p.icon}</span>
-                    <span className="text-[12px] font-semibold text-white/80">{p.name}</span>
-                  </div>
-                </td>
-                <td className="px-5 py-4">
-                  <span className={`text-[13px] font-bold font-mono ${uptimeColor}`}>{p.uptime}%</span>
-                </td>
-                <td className="px-5 py-4">
-                  <span className={`text-[12px] font-mono font-semibold ${latencyColor}`}>
-                    {p.avgLatency >= 1000 ? `${(p.avgLatency / 1000).toFixed(1)}s` : `${p.avgLatency}ms`}
-                  </span>
-                </td>
-                <td className="px-5 py-4">
-                  <Sparkline data={p.sparkline} color={sparkColor} />
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
 export default function ProvidersPage() {
+  const { user, loading } = useAuth();
+  if (loading) return <p className="p-8" role="status">Loading providers…</p>;
+  return <ProviderSettings key={user?.id + ":" + (getToken() === "mock-token")} />;
+}
+
+function ProviderSettings() {
+  const [showAuth, setShowAuth] = useState(false);
+  const [needsLogin, setNeedsLogin] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [providers, setProviders] = useState<ProviderVM[]>([]);
   const [useLive, setUseLive] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -433,23 +335,33 @@ export default function ProvidersPage() {
   const [syncing, setSyncing] = useState(false);
 
   const load = useCallback(async () => {
+    setLoading(true);
+    setLoadError("");
     try {
       const data = await getProviders();
       setProviders(data.map(toVM));
       setUseLive(true);
-    } catch {
-      // Backend not running — fall back to mock
-      setProviders(MOCK_PROVIDERS.map(toVMFromMock));
+      setNeedsLogin(false);
+    } catch (error) {
+      const unauthorized = error instanceof ApiError && error.status === 401;
+      setNeedsLogin(unauthorized);
+      setLoadError(unauthorized ? "Sign in to save provider keys to your account." : "Could not load providers. Check the backend connection and retry.");
+      setProviders([]);
       setUseLive(false);
     } finally {
       setLoading(false);
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    void load();
+    const refresh = () => { void load(); };
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [load]);
 
   const connected = providers.filter((p) => p.status === "connected").length;
-  const warning = providers.filter((p) => p.status === "warning").length;
+  const warning = providers.filter((p) => p.status === "failed").length;
   const disconnected = providers.filter((p) => p.status === "disconnected").length;
   const totalModels = providers.reduce((s, p) => s + p.modelCount, 0);
 
@@ -466,10 +378,13 @@ export default function ProvidersPage() {
           </p>
         </div>
         <div className="flex items-center gap-3">
-          {!useLive && (
-            <span className="text-[10px] text-yellow-300/60 glass rounded-lg px-3 py-1.5 border border-yellow-300/20">
-              Mock data — backend offline
-            </span>
+          {!loading && loadError && (
+            <div className="space-y-2">
+              <p role="status" className="text-sm text-white/65">{loadError}</p>
+              <button className="glass rounded-xl px-4 py-2 text-sm" onClick={() => needsLogin ? setShowAuth(true) : load()}>
+                {needsLogin ? "Sign in or create an account" : "Retry"}
+              </button>
+            </div>
           )}
           {useLive && (
             <button
@@ -494,12 +409,12 @@ export default function ProvidersPage() {
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-8">
         {[
           { label: "Connected", value: String(connected), color: "text-white/80" },
-          { label: "Warning", value: String(warning), color: "text-yellow-300/70" },
+          { label: "Failed validation", value: String(warning), color: "text-yellow-300/70" },
           { label: "Disconnected", value: String(disconnected), color: "text-white/40" },
-          { label: "Total Models", value: String(totalModels), color: "text-white/80" },
+          { label: "Catalogued on connected providers", value: String(totalModels), color: "text-white/80" },
         ].map((s) => (
           <div key={s.label} className="glass rounded-2xl px-5 py-4 border border-[rgba(255,255,255,0.08)]">
-            <div className={`text-2xl font-bold ${s.color} mb-0.5`}>{s.value}</div>
+            <div className={`text-2xl font-bold ${s.color} mb-0.5`}>{useLive ? s.value : "—"}</div>
             <div className="text-[10px] text-white/35 font-medium tracking-wide uppercase">{s.label}</div>
           </div>
         ))}
@@ -517,12 +432,11 @@ export default function ProvidersPage() {
         </div>
       )}
 
-      {!loading && <ProviderHealthSection />}
+      {showAuth && <AuthModal requireAccount onClose={() => setShowAuth(false)} />}
 
       {configuring && (
         <ConfigureDrawer
-          provider={configuring}
-          useLive={useLive}
+          provider={providers.find(p => p.slug === configuring.slug) ?? configuring}
           onClose={() => setConfiguring(null)}
           onSaved={load}
         />

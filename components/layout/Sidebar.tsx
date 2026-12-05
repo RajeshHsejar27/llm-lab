@@ -29,6 +29,7 @@ const NAV = [
     group: "Configuration",
     items: [
       { label: "Providers", icon: Plug, href: "/providers" },
+      { label: "Favourite Models", icon: Library, href: "/favourites" },
       { label: "Model Catalogue", icon: Library, href: "/catalogue" },
     ],
   },
@@ -152,18 +153,6 @@ export function Sidebar() {
           </button>
         </div>
 
-        {/* Bottom status bar */}
-        <div className="px-4 py-4 border-t border-[rgba(255,255,255,0.06)]">
-          <div className="glass rounded-xl px-3 py-2.5 flex items-center gap-2.5">
-            <div className="w-1.5 h-1.5 rounded-full status-connected" />
-            <div>
-              <div className="text-[11px] font-medium text-white/80">
-                5 Providers Active
-              </div>
-              <div className="text-[10px] text-white/35 mt-0.5">247 models available</div>
-            </div>
-          </div>
-        </div>
       </aside>
     </>
   );

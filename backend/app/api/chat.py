@@ -15,7 +15,7 @@ from ..models.user import User
 from ..models.session import Session, Message
 from ..models.trace import Trace
 from ..models.provider import Provider
-from ..models.api_key import ApiKey
+from ..models.api_key import ApiKey, key_expired
 from ..schemas.session import ChatRequest
 from ..services.litellm_gateway import stream_chat
 from ..services import langfuse_tracer
@@ -33,10 +33,13 @@ async def _get_user_key(provider_slug: str, user_id: int, db: AsyncSession) -> t
     api_key_row = await db.scalar(
         select(ApiKey).where(ApiKey.provider_id == provider.id, ApiKey.user_id == user_id)
     )
-    if not api_key_row:
-        return None, None
+    if not api_key_row or not api_key_row.is_valid:
+        raise HTTPException(409, f"Connect {provider_slug} in Providers")
+    if provider_slug != "ollama" and await key_expired(api_key_row,db):
+        raise HTTPException(409,"Replace expired provider key in Providers")
     plain = decrypt_api_key(api_key_row.encrypted_key)
-    return plain, api_key_row.base_url_override
+    from ..core.config import get_settings
+    return plain, api_key_row.base_url_override or (get_settings().ollama_base_url if provider_slug == "ollama" else provider.base_url)
 
 
 def _provider_from_model_id(model_id: str) -> str:
@@ -48,12 +51,13 @@ def _provider_from_model_id(model_id: str) -> str:
         return "openai"
     if m.startswith("gemini"):
         return "gemini"
-    if m.startswith("groq/") or "llama" in m or "mixtral" in m or "whisper" in m:
-        return "groq"
+    for slug in ("ollama", "groq", "openrouter"):
+        if m.startswith(slug + "/"):
+            return slug
     if m.startswith("openrouter/") or "/" in m:
         return "openrouter"
-    if m.startswith("ollama/"):
-        return "ollama"
+    if any(name in m for name in ("llama", "mixtral", "whisper")):
+        return "groq"
     return "unknown"
 
 
@@ -73,18 +77,28 @@ async def chat_stream(
             raise HTTPException(status_code=404, detail="Session not found")
 
     # Determine provider and fetch user's API key
-    provider_slug = _provider_from_model_id(req.model_id)
+    provider_slug = req.provider_slug or _provider_from_model_id(req.model_id)
+    if provider_slug not in {"anthropic", "openai", "gemini", "groq", "ollama", "ollama-cloud", "openrouter"}:
+        raise HTTPException(422, "Unknown model provider")
     api_key_plain, base_url_override = await _get_user_key(provider_slug, current_user.id, db)
 
+    if provider_slug == "ollama-cloud":
+        base_url_override = (base_url_override or "https://ollama.com").rstrip("/") + "/v1"
+    if provider_slug != "ollama" and not api_key_plain:
+        raise HTTPException(400, f"Configure an API key for {provider_slug} in Providers")
+
+    selection = req.selection_id if req.selection_id == f"{provider_slug}::{req.model_id}" else req.model_id
     # Persist user message
     user_content = req.messages[-1]["content"] if req.messages else ""
+    if isinstance(user_content, list):
+        user_content = "\n".join(part.get("text", "") for part in user_content if part.get("type") == "text")
     user_msg_id: int | None = None
     if session:
         user_msg = Message(
             session_id=session.id,
             role="user",
             content=user_content,
-            model_id=req.model_id,
+            model_id=selection,
         )
         db.add(user_msg)
         await db.commit()
@@ -97,6 +111,7 @@ async def chat_stream(
         output_tokens = 0
         latency_ms = 0
         cost_usd = 0.0
+        result = None
         error_msg = None
 
         async for chunk in stream_chat(
@@ -119,7 +134,7 @@ async def chat_stream(
                 output_tokens = chunk.get("output_tokens", 0)
                 latency_ms = chunk.get("latency_ms", 0)
                 cost_usd = chunk.get("cost_usd", 0.0)
-                yield f"data: {json.dumps(chunk)}\n\n"
+                result = chunk
             else:
                 delta = chunk.get("delta", "")
                 full_response += delta
@@ -134,7 +149,7 @@ async def chat_stream(
                 session_id=session.id,
                 role="assistant",
                 content=full_response,
-                model_id=req.model_id,
+                model_id=selection,
             )
             db.add(asst_msg)
             await db.commit()
@@ -170,5 +185,9 @@ async def chat_stream(
             )
             db.add(trace)
             await db.commit()
+            if result:
+                result["message_id"] = asst_msg.id
+        if result:
+            yield f"data: {json.dumps(result)}\n\n"
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")

@@ -15,7 +15,6 @@ import {
   BookOpen,
   RefreshCw,
 } from "lucide-react";
-import { PROVIDERS, SESSIONS } from "@/lib/mock-data";
 import Link from "next/link";
 import { getDashboardStats, getSessions, getProviders, type DashboardStats, type SessionOut, type ProviderOut } from "@/lib/api-client";
 
@@ -53,12 +52,6 @@ function StatCard({
   );
 }
 
-const RECENT_MODELS_MOCK = [
-  { modelId: "claude-3-5-sonnet", modelName: "Claude 3.5 Sonnet", provider: "AN", lastUsed: "2 min ago" },
-  { modelId: "gpt-4o", modelName: "GPT-4o", provider: "OA", lastUsed: "1 hr ago" },
-  { modelId: "llama3:8b", modelName: "Llama 3 8B", provider: "OL", lastUsed: "Yesterday" },
-];
-
 export default function Dashboard() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [liveSessions, setLiveSessions] = useState<SessionOut[] | null>(null);
@@ -91,20 +84,19 @@ export default function Dashboard() {
 
   const STATS = stats
     ? [
-        { label: "Active Providers", value: String(stats.active_providers), sub: `${stats.total_providers} configured`, icon: Plug, trend: "live" },
-        { label: "Total Models", value: stats.total_models.toLocaleString(), sub: "across all providers", icon: Library, trend: "synced" },
-        { label: "Sessions Today", value: String(stats.sessions_today), sub: `${stats.total_sessions} total`, icon: FlaskConical, trend: "live" },
+        { label: "Active Providers", value: String(stats.active_providers), sub: `${stats.total_providers} configured`, icon: Plug, trend: "" },
+        { label: "Catalogued Models", value: stats.total_models.toLocaleString(), sub: stats.active_providers ? "from your connected providers" : "Connect a provider to view models", icon: Library, trend: "" },
+        { label: "Sessions Today", value: String(stats.sessions_today), sub: `${stats.total_sessions} total`, icon: FlaskConical, trend: "" },
         { label: "Est. Spend Today", value: `$${stats.cost_today_usd.toFixed(2)}`, sub: "tracked spend", icon: DollarSign, trend: spendTrend },
       ]
     : [
-        { label: "Active Providers", value: "5", sub: "1 warning", icon: Plug, trend: "+1 this week" },
-        { label: "Total Models", value: "247", sub: "across all providers", icon: Library, trend: "+18 this week" },
-        { label: "Sessions Today", value: "12", sub: "3 active now", icon: FlaskConical, trend: "+4 vs yesterday" },
-        { label: "Est. Spend Today", value: "$2.34", sub: "of $50.00 budget", icon: DollarSign, trend: "-12% vs yesterday" },
+        { label: "Active Providers", value: "—", sub: "Unavailable", icon: Plug, trend: "" },
+        { label: "Catalogued Models", value: "—", sub: "Unavailable", icon: Library, trend: "" },
+        { label: "Sessions Today", value: "—", sub: "Unavailable", icon: FlaskConical, trend: "" },
+        { label: "Est. Spend Today", value: "—", sub: "Unavailable", icon: DollarSign, trend: "" },
       ];
 
-  const displayProviders = liveProviders ?? PROVIDERS;
-  const displaySessions = liveSessions ?? SESSIONS;
+  const recentModels = [...new Set((liveSessions ?? []).flatMap(session => session.model_ids))].slice(0, 5);
   const now = new Date();
   const dateStr = now.toLocaleDateString("en-US", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
@@ -126,10 +118,9 @@ export default function Dashboard() {
             </button>
           </div>
           <p className="text-[13px] text-white/45 font-medium tracking-wide flex items-center gap-2">
-            {dateStr} · {stats ? `${stats.active_providers} providers connected` : "5 providers connected"}
+            {dateStr}{stats && ` · ${stats.active_providers} providers connected`}
             <span className="flex items-center gap-1.5 text-[10px] font-semibold text-white/40">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              Live
+              {stats ? "Account data" : "Loading account data…"}
             </span>
           </p>
         </div>
@@ -142,7 +133,7 @@ export default function Dashboard() {
             Pull Model
           </Link>
           <Link
-            href="/playground"
+            href="/playground?new=1"
             className="glass-md rounded-xl px-4 py-2.5 text-[12px] font-semibold text-white border border-[rgba(255,255,255,0.18)] hover:bg-white/10 hover:border-white/30 transition-all duration-200 flex items-center gap-2"
           >
             <Plus size={13} />
@@ -163,8 +154,8 @@ export default function Dashboard() {
         <p className="text-[11px] font-semibold text-white/30 uppercase tracking-widest mb-3">Quick Actions</p>
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
           {[
-            { href: "/playground",    icon: FlaskConical, label: "New Session",    sub: "Start a new playground session" },
-            { href: "/catalogue",     icon: Library,      label: "Browse Models",  sub: "Explore 200+ available models" },
+            { href: "/playground?new=1",    icon: FlaskConical, label: "New Session",    sub: "Start a new playground session" },
+            { href: "/catalogue",     icon: Library,      label: "Browse Models",  sub: stats?.active_providers ? "Explore your connected models" : "Connect a provider to view models" },
             { href: "/observability", icon: Activity,     label: "View Traces",    sub: "Real-time observability" },
             { href: "/prompts",       icon: BookOpen,     label: "Prompt Library", sub: "Browse saved prompts" },
           ].map((a) => (
@@ -189,16 +180,14 @@ export default function Dashboard() {
       <div>
         <p className="text-[11px] font-semibold text-white/30 uppercase tracking-widest mb-3">Recently Used Models</p>
         <div className="flex gap-2 overflow-x-auto pb-1">
-          {RECENT_MODELS_MOCK.map((m) => (
+          {recentModels.map((m) => (
             <Link
-              href="/playground"
-              key={m.modelId}
+              href={`/playground?model=${encodeURIComponent(m)}`}
+              key={m}
               className="glass rounded-xl px-4 py-3 border border-[rgba(255,255,255,0.08)] hover:border-[rgba(255,255,255,0.18)] flex items-center gap-3 shrink-0 transition-all duration-200 group"
             >
-              <span className="glass rounded-md px-1.5 py-0.5 text-[9px] font-bold text-white/40 border border-[rgba(255,255,255,0.08)] tracking-widest">{m.provider}</span>
               <div>
-                <div className="text-[12px] font-semibold text-white/80 group-hover:text-white transition-colors">{m.modelName}</div>
-                <div className="text-[10px] text-white/30">{m.lastUsed}</div>
+                <div className="text-[12px] font-semibold text-white/80 group-hover:text-white transition-colors">{m}</div>
               </div>
               <ArrowRight size={11} className="text-white/20 group-hover:text-white/50 ml-auto transition-colors" />
             </Link>
@@ -216,7 +205,7 @@ export default function Dashboard() {
                 Provider Health
               </div>
               <div className="text-[10px] text-white/35 mt-0.5">
-                {stats ? "Live data" : "Last checked 2 min ago"}
+                {stats ? "Live data" : "Unavailable"}
               </div>
             </div>
             <Link
@@ -227,29 +216,16 @@ export default function Dashboard() {
             </Link>
           </div>
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-            {liveProviders
-              ? liveProviders.map((p) => (
+            {(liveProviders ?? []).map((p) => (
                   <div key={p.id} className="glass rounded-2xl p-4 hover:bg-[rgba(255,255,255,0.07)] hover:border-[rgba(255,255,255,0.14)] border border-[rgba(255,255,255,0.08)] transition-all duration-300 group">
                     <div className="flex items-center justify-between mb-3">
                       <div className="w-9 h-9 rounded-xl glass-md border border-[rgba(255,255,255,0.12)] flex items-center justify-center text-[10px] font-bold text-white/80 tracking-wider">
                         {(p.icon ?? p.slug.slice(0, 2)).toUpperCase()}
                       </div>
-                      <div className={`w-2 h-2 rounded-full ${p.is_valid ? "status-connected" : p.is_configured ? "status-warning" : "status-error"}`} />
+                      <div className={`w-2 h-2 rounded-full ${p.is_valid ? "status-connected" : p.is_configured && p.last_validated_at ? "status-warning" : "bg-white/20"}`} />
                     </div>
                     <div className="text-[12px] font-semibold text-white/90 mb-0.5">{p.display_name}</div>
-                    <div className="text-[10px] text-white/35">{p.model_count} models</div>
-                  </div>
-                ))
-              : PROVIDERS.map((p) => (
-                  <div key={p.id} className="glass rounded-2xl p-4 hover:bg-[rgba(255,255,255,0.07)] hover:border-[rgba(255,255,255,0.14)] border border-[rgba(255,255,255,0.08)] transition-all duration-300 group">
-                    <div className="flex items-center justify-between mb-3">
-                      <div className="w-9 h-9 rounded-xl glass-md border border-[rgba(255,255,255,0.12)] flex items-center justify-center text-[10px] font-bold text-white/80 tracking-wider">
-                        {p.icon}
-                      </div>
-                      <div className={`w-2 h-2 rounded-full ${p.status === "connected" ? "status-connected" : p.status === "warning" ? "status-warning" : "status-error"}`} />
-                    </div>
-                    <div className="text-[12px] font-semibold text-white/90 mb-0.5">{p.name}</div>
-                    <div className="text-[10px] text-white/35">{p.modelCount} models</div>
+                    <div className="text-[10px] text-white/35">{p.is_valid ? `${p.model_count} catalogued models` : p.is_configured ? "Saved key" : "Not configured"}</div>
                   </div>
                 ))}
           </div>
@@ -261,8 +237,8 @@ export default function Dashboard() {
             Quick Actions
           </div>
           {[
-            { label: "New Playground Session", icon: FlaskConical, href: "/playground", sub: "Compare up to 4 models" },
-            { label: "Browse Model Catalogue", icon: Library, href: "/catalogue", sub: stats ? `${stats.total_models} models available` : "247 models available" },
+            { label: "New Playground Session", icon: FlaskConical, href: "/playground?new=1", sub: "Compare up to 4 models" },
+            { label: "Browse Model Catalogue", icon: Library, href: "/catalogue", sub: stats ? `${stats.total_models} catalogued models` : "Browse the catalogue" },
             { label: "Start Fine-Tuning", icon: TrendingUp, href: "/studio", sub: "Upload dataset & train" },
             { label: "View Observability", icon: Activity, href: "/observability", sub: "Traces, cost & latency" },
           ].map((a) => (
@@ -304,8 +280,7 @@ export default function Dashboard() {
             </tr>
           </thead>
           <tbody>
-            {liveSessions
-              ? liveSessions.slice(0, 8).map((s) => (
+            {(liveSessions ?? []).slice(0, 8).map((s) => (
                   <tr key={s.id} className="border-b border-[rgba(255,255,255,0.04)] last:border-0 hover:bg-[rgba(255,255,255,0.03)] transition-colors duration-150">
                     <td className="px-5 py-3.5">
                       <div className="flex items-center gap-2">
@@ -331,43 +306,9 @@ export default function Dashboard() {
                       </div>
                     </td>
                     <td className="px-5 py-3.5">
-                      <Link href="/playground" className="text-[10px] text-white/25 hover:text-white/60 transition-colors">
+                      <Link href={`/playground?id=${s.id}`} className="text-[10px] text-white/25 hover:text-white/60 transition-colors">
                         Open →
                       </Link>
-                    </td>
-                  </tr>
-                ))
-              : SESSIONS.map((s) => (
-                  <tr key={s.id} className="border-b border-[rgba(255,255,255,0.04)] last:border-0 hover:bg-[rgba(255,255,255,0.03)] transition-colors duration-150">
-                    <td className="px-5 py-3.5">
-                      <div className="flex items-center gap-2">
-                        <div className="w-1.5 h-1.5 rounded-full bg-white/30" />
-                        <span className="text-[12px] font-medium text-white/80">{s.name}</span>
-                      </div>
-                    </td>
-                    <td className="px-5 py-3.5">
-                      <div className="flex items-center gap-1">
-                        {s.models.slice(0, 2).map((m) => (
-                          <span key={m} className="glass rounded-md px-1.5 py-0.5 text-[9px] font-semibold text-white/50 border border-[rgba(255,255,255,0.07)] uppercase tracking-wide">
-                            {m.split("-")[0].toUpperCase()}
-                          </span>
-                        ))}
-                        {s.models.length > 2 && <span className="text-[10px] text-white/30">+{s.models.length - 2}</span>}
-                      </div>
-                    </td>
-                    <td className="px-5 py-3.5 text-[12px] text-white/50 font-medium">{s.messageCount}</td>
-                    <td className="px-5 py-3.5">
-                      <div className="flex items-center gap-1.5 text-[11px] text-white/40">
-                        <Clock size={11} />
-                        {s.lastUsed}
-                      </div>
-                    </td>
-                    <td className="px-5 py-3.5">
-                      <div className="flex items-center gap-0.5">
-                        {Array.from({ length: 5 }).map((_, j) => (
-                          <div key={j} className={`w-1.5 h-1.5 rounded-full ${j < s.rating ? "bg-white/70" : "bg-white/10"}`} />
-                        ))}
-                      </div>
                     </td>
                   </tr>
                 ))}

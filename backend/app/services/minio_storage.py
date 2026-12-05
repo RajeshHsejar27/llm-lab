@@ -65,7 +65,8 @@ def download_dataset(storage_path: str) -> Path:
         parts = storage_path[len("minio://"):].split("/", 1)
         bucket, key = parts[0], parts[1]
         filename = key.split("/")[-1]
-        dest = local_dir / filename
+        dest = local_dir / key.split("/")[0] / filename
+        dest.parent.mkdir(parents=True,exist_ok=True)
         client = _get_client()
         if client:
             client.download_file(bucket, key, str(dest))

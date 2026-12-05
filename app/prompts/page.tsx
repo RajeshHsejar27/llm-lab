@@ -1,4 +1,7 @@
 "use client";
+import {promptTransferKey} from "@/lib/api-client";
+
+import { useToast } from "@/components/ui/Toast";
 
 import { useState, useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
@@ -6,60 +9,9 @@ import {
   BookMarked, Plus, Search, Copy, Trash2, Play, Tag, Filter,
   ChevronDown, X, Check, Pencil, Clock, RotateCcw,
 } from "lucide-react";
-import { getPrompts, createPrompt, deletePrompt, type PromptOut } from "@/lib/api-client";
+import { getPrompts, createPrompt, updatePrompt, deletePrompt, type PromptOut } from "@/lib/api-client";
 
 // ─── Mock data ────────────────────────────────────────────────────────────────
-
-const MOCK_PROMPTS: PromptOut[] = [
-  {
-    id: 1,
-    title: "Code Review",
-    category: "Coding",
-    body: "Review the following code for bugs, style issues, and potential improvements. Point out any security vulnerabilities, performance issues, or best-practice violations. Provide specific suggestions for improvement:\n\n{code}",
-    tags: ["review", "quality"],
-    created_at: new Date(Date.now() - 86400000 * 2).toISOString(),
-  },
-  {
-    id: 2,
-    title: "Explain Like I'm 5",
-    category: "Writing",
-    body: "Explain the following concept in simple terms that a 5-year-old could understand. Use analogies, simple words, and avoid jargon:\n\n{concept}",
-    tags: ["education", "simplify"],
-    created_at: new Date(Date.now() - 86400000 * 3).toISOString(),
-  },
-  {
-    id: 3,
-    title: "Debug Assistant",
-    category: "Coding",
-    body: "I'm encountering the following error. Please help me debug it step by step. Explain what's causing the issue and provide a fix:\n\nError: {error}\n\nCode:\n{code}",
-    tags: ["debug", "error"],
-    created_at: new Date(Date.now() - 86400000 * 1).toISOString(),
-  },
-  {
-    id: 4,
-    title: "Technical Writer",
-    category: "Writing",
-    body: "Write clear, concise technical documentation for the following. Include an overview, key concepts, usage examples, and any important caveats:\n\n{topic}",
-    tags: ["docs", "technical"],
-    created_at: new Date(Date.now() - 86400000 * 5).toISOString(),
-  },
-  {
-    id: 5,
-    title: "Data Analyst",
-    category: "Analysis",
-    body: "Analyze the following dataset and provide insights. Identify trends, anomalies, correlations, and actionable recommendations:\n\n{data}",
-    tags: ["data", "insights"],
-    created_at: new Date(Date.now() - 86400000 * 4).toISOString(),
-  },
-  {
-    id: 6,
-    title: "Creative Brainstorm",
-    category: "Creative",
-    body: "Generate 10 creative and unique ideas for the following topic. Think outside the box and consider unconventional approaches:\n\nTopic: {topic}",
-    tags: ["ideas", "creative"],
-    created_at: new Date(Date.now() - 86400000 * 6).toISOString(),
-  },
-];
 
 const CATEGORIES = ["All", "Coding", "Writing", "Analysis", "Creative", "System", "Other"];
 
@@ -107,7 +59,7 @@ function PromptModal({ onClose, onSave, initial, versions = [], onRestoreVersion
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative w-full max-w-xl rounded-2xl border border-white/10 bg-white/5 backdrop-blur-2xl p-6 shadow-2xl animate-fade-in">
+      <div className="surface relative w-full max-w-xl rounded-2xl border border-white/10 bg-white/5 backdrop-blur-2xl p-6 shadow-2xl animate-fade-in">
         <div className="flex items-center justify-between mb-5">
           <h2 className="text-xl font-semibold text-white font-[Montserrat]">
             {initial ? "Edit Prompt" : "New Prompt"}
@@ -242,6 +194,7 @@ function PromptModal({ onClose, onSave, initial, versions = [], onRestoreVersion
 // ─── Main page ────────────────────────────────────────────────────────────────
 
 export default function PromptsPage() {
+  const { toast } = useToast();
   const router = useRouter();
   const [prompts, setPrompts] = useState<PromptOut[]>([]);
   const [loading, setLoading] = useState(true);
@@ -252,13 +205,7 @@ export default function PromptsPage() {
   const [copiedId, setCopiedId] = useState<number | null>(null);
 
   // Enhancement L – version history map, keyed by prompt id
-  const [versionsMap, setVersionsMap] = useState<Record<number, VersionEntry[]>>(() => {
-    const init: Record<number, VersionEntry[]> = {};
-    for (const p of MOCK_PROMPTS) {
-      init[p.id] = [{ content: p.body, savedAt: p.created_at }];
-    }
-    return init;
-  });
+  const [versionsMap, setVersionsMap] = useState<Record<number, VersionEntry[]>>({});
 
   useEffect(() => {
     getPrompts()
@@ -275,7 +222,7 @@ export default function PromptsPage() {
           return next;
         });
       })
-      .catch(() => setPrompts(MOCK_PROMPTS))
+      .catch(() => setPrompts([]))
       .finally(() => setLoading(false));
   }, []);
 
@@ -295,6 +242,8 @@ export default function PromptsPage() {
   async function handleSave(data: { title: string; category: string; body: string; tags: string[] }) {
     if (editingPrompt) {
       // Enhancement L – push old body to version history before saving
+      try { await updatePrompt(editingPrompt.id, data); }
+      catch { toast("Could not save prompt", "error"); return; }
       const prevBody = editingPrompt.body;
       if (prevBody !== data.body) {
         setVersionsMap((prev) => {
@@ -316,16 +265,8 @@ export default function PromptsPage() {
           [created.id]: [{ content: created.body, savedAt: created.created_at }],
         }));
       } catch {
-        const mock: PromptOut = {
-          id: Date.now(),
-          ...data,
-          created_at: new Date().toISOString(),
-        };
-        setPrompts((prev) => [mock, ...prev]);
-        setVersionsMap((prev) => ({
-          ...prev,
-          [mock.id]: [{ content: mock.body, savedAt: mock.created_at }],
-        }));
+        toast("Could not create prompt", "error");
+        return;
       }
     }
     setShowModal(false);
@@ -335,13 +276,14 @@ export default function PromptsPage() {
     try {
       await deletePrompt(id);
     } catch {
-      // ignore
+      toast("Could not delete prompt", "error");
+      return;
     }
     setPrompts((prev) => prev.filter((p) => p.id !== id));
   }
 
-  function handleCopy(prompt: PromptOut) {
-    navigator.clipboard.writeText(prompt.body).catch(() => {});
+  async function handleCopy(prompt: PromptOut) {
+    try { await navigator.clipboard.writeText(prompt.body); } catch { toast("Could not copy prompt", "error"); return; }
     setCopiedId(prompt.id);
     setTimeout(() => setCopiedId(null), 1500);
   }
@@ -512,7 +454,7 @@ export default function PromptsPage() {
                   </button>
                   <button
                     onClick={() => {
-                      sessionStorage.setItem("llmlab_inject_prompt", JSON.stringify({ title: prompt.title, content: prompt.body }));
+                      sessionStorage.setItem(promptTransferKey(), JSON.stringify({ title: prompt.title, content: prompt.body }));
                       router.push("/playground");
                     }}
                     className="flex items-center gap-1.5 text-xs text-white/50 hover:text-white transition-colors ml-auto"

@@ -35,11 +35,15 @@ async function apiFetch<T>(
 
   const res = await fetch(`${BASE}${path}`, { ...init, headers });
 
+  if (getToken() !== token) throw new Error("Account changed during request");
   if (!res.ok) {
     let detail = res.statusText;
     try {
       const body = await res.json();
-      detail = body.detail ?? detail;
+      if (typeof body.detail === "string") detail = body.detail;
+      else if (Array.isArray(body.detail)) {
+        detail = body.detail.map((item: { msg?: string }) => item.msg).filter(Boolean).join(", ") || detail;
+      }
     } catch {
       // ignore
     }
@@ -63,8 +67,8 @@ export class ApiError extends Error {
 
 export async function checkHealth(): Promise<boolean> {
   try {
-    await fetch(`${BASE.replace("/api", "")}/health`);
-    return true;
+    const response = await fetch(`${BASE.replace(/\/api\/?$/, "")}/health`);
+    return response.ok;
   } catch {
     return false;
   }
@@ -121,6 +125,7 @@ export interface ProviderOut {
   description: string | null;
   icon: string | null;
   base_url: string | null;
+  docs_url?: string | null;
   model_count: number;
   is_configured: boolean;
   is_valid: boolean;
@@ -134,11 +139,12 @@ export async function getProviders(): Promise<ProviderOut[]> {
 export async function configureProvider(
   slug: string,
   apiKey: string,
-  baseUrlOverride?: string
+  baseUrlOverride?: string,
+  validateOnly = false
 ): Promise<{ message: string; is_valid: boolean }> {
   return apiFetch(`/providers/${slug}/configure`, {
     method: "POST",
-    body: JSON.stringify({ api_key: apiKey, base_url_override: baseUrlOverride }),
+    body: JSON.stringify({ api_key: apiKey, base_url_override: baseUrlOverride, validate_only: validateOnly }),
   });
 }
 
@@ -185,6 +191,65 @@ export async function getModels(params?: {
   return apiFetch<ModelOut[]>(`/models?${qs}`);
 }
 
+export type CatalogueModel = Omit<ModelOut, "id" | "provider_id"> & { available?: boolean };
+
+interface RouterModel {
+  id: string;
+  name: string;
+  context_length: number;
+  top_provider?: { max_completion_tokens?: number };
+  pricing: { prompt: string; completion: string };
+  architecture?: { input_modalities?: string[]; output_modalities?: string[] };
+  supported_parameters?: string[];
+}
+
+async function openRouterCatalogue(): Promise<CatalogueModel[]> {
+  const response = await fetch("https://openrouter.ai/api/v1/models", { signal: AbortSignal.timeout(10000) });
+  if (!response.ok) throw new Error("OpenRouter catalogue unavailable");
+  const { data }: { data: RouterModel[] } = await response.json();
+  return data.filter(m => m.architecture?.output_modalities?.includes("text")).map(m => {
+    const vision = m.architecture?.input_modalities?.includes("image") ?? false;
+    return {
+      provider_slug: "openrouter", model_id: m.id, display_name: m.name,
+      context_length: m.context_length, max_output_tokens: m.top_provider?.max_completion_tokens ?? null,
+      cost_input_per_1k: Number(m.pricing.prompt) * 1000,
+      cost_output_per_1k: Number(m.pricing.completion) * 1000,
+      modality: vision ? "text+vision" : "text", supports_vision: vision,
+      supports_function_calling: m.supported_parameters?.includes("tools") ?? false,
+      supports_streaming: true, training_cutoff: null, tags: [], benchmarks: {},
+    };
+  });
+}
+
+export async function getCatalogueModels(): Promise<CatalogueModel[]> {
+  const token = getToken();
+  if (!token || token === "mock-token") return [];
+  const providers = await getProviders();
+  if (getToken() !== token) return [];
+  const connected = new Set(providers.filter(p => p.is_valid).map(p => p.slug));
+  if (!connected.size) return [];
+  const [local, router, installed, cloud] = await Promise.allSettled([
+    getModels(), connected.has("openrouter") ? openRouterCatalogue() : Promise.resolve([]), connected.has("ollama") ? getInstalledModels() : Promise.resolve({models: []}),
+    connected.has("ollama-cloud") ? apiFetch<{ models: OllamaTag[] }>("/ollama/cloud-models") : Promise.resolve({models: []}),
+  ]);
+  if (local.status === "rejected" && router.status === "rejected" && installed.status === "rejected" && cloud.status === "rejected") throw new Error("Catalogue unavailable");
+  const stored = local.status === "fulfilled" ? local.value : [];
+  if (getToken() !== token) return [];
+  const models: CatalogueModel[] = stored.filter(m => !["ollama","ollama-cloud"].includes(m.provider_slug) &&
+    (m.provider_slug !== "openrouter" || router.status !== "fulfilled"));
+  if (router.status === "fulfilled") models.push(...router.value);
+  for (const [slug, tags] of [
+    ["ollama", installed.status === "fulfilled" ? installed.value.models : []],
+    ["ollama-cloud", cloud.status === "fulfilled" ? cloud.value.models : []],
+  ] as const) {
+    for (const tag of tags) models.push({ provider_slug: slug, model_id: tag.name, display_name: tag.name,
+      context_length: null, max_output_tokens: null, cost_input_per_1k: 0, cost_output_per_1k: 0,
+      training_cutoff: null, modality: "text", supports_streaming: true, supports_function_calling: false,
+      supports_vision: false, tags: [slug === "ollama" ? "local" : "cloud"], benchmarks: {} });
+  }
+  return models.filter(m => connected.has(m.provider_slug)).map(m => ({ ...m, available: true }));
+}
+
 // ─── Sessions ─────────────────────────────────────────────────────────────────
 
 export interface SessionOut {
@@ -198,10 +263,12 @@ export interface SessionOut {
 }
 
 export interface SessionDetail extends SessionOut {
+  workspace?: {panels: unknown[]; prompt?: string; image?:string; last_message_id:number};
   messages: MessageOut[];
 }
 
 export interface MessageOut {
+  rating?: number | null;
   id: number;
   role: string;
   content: string;
@@ -229,7 +296,7 @@ export async function getSession(id: number): Promise<SessionDetail> {
 
 export async function updateSession(
   id: number,
-  update: { name?: string; notes?: string; model_ids?: string[] }
+  update: { workspace?: object; name?: string; notes?: string; model_ids?: string[] }
 ): Promise<SessionOut> {
   return apiFetch<SessionOut>(`/sessions/${id}`, {
     method: "PATCH",
@@ -246,58 +313,75 @@ export async function deleteSession(id: number): Promise<void> {
 export interface ChatStreamOptions {
   sessionId?: number;
   modelId: string;
-  messages: Array<{ role: string; content: string }>;
+  providerSlug?: string;
+  selectionId?: string;
+  messages: Array<{ role: string; content: string | Array<{ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } }> }>;
   temperature?: number;
   maxTokens?: number;
   topP?: number;
   signal?: AbortSignal;
   onDelta: (delta: string) => void;
-  onDone: (meta: { input_tokens: number; output_tokens: number; latency_ms: number }) => void;
+  onDone: (meta: { input_tokens: number; output_tokens: number; latency_ms: number; cost_usd: number; message_id?: number }) => void;
   onError?: (err: Error) => void;
 }
 
 export async function streamChat(opts: ChatStreamOptions): Promise<void> {
   const token = getToken();
-  const res = await fetch(`${BASE}/chat/stream`, {
-    method: "POST",
-    signal: opts.signal,
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify({
-      session_id: opts.sessionId,
-      model_id: opts.modelId,
-      messages: opts.messages,
-      temperature: opts.temperature ?? 0.7,
-      max_tokens: opts.maxTokens ?? 2048,
-      top_p: opts.topP ?? 0.95,
-      stream: true,
-    }),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}/chat/stream`, {
+      method: "POST",
+      signal: opts.signal,
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({
+        session_id: opts.sessionId,
+        model_id: opts.modelId,
+        provider_slug: opts.providerSlug,
+        selection_id: opts.selectionId,
+        messages: opts.messages,
+        temperature: opts.temperature ?? 0.7,
+        max_tokens: opts.maxTokens ?? 2048,
+        top_p: opts.topP ?? 0.95,
+        stream: true,
+      }),
+    });
+  } catch (error) {
+    opts.onError?.(error instanceof Error ? error : new Error(String(error)));
+    return;
+  }
 
   if (!res.ok || !res.body) {
-    opts.onError?.(new Error(`Chat stream failed: ${res.status}`));
+    const detail = await res.json().catch(() => ({}));
+    opts.onError?.(new Error(res.status === 401 ? "Sign in to send a message" : detail.detail ?? `Chat stream failed: ${res.status}`));
     return;
   }
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    const text = decoder.decode(value);
-    for (const line of text.split("\n")) {
-      if (!line.startsWith("data: ")) continue;
-      try {
+  let pending = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      pending += decoder.decode(value, { stream: !done });
+      const lines = pending.split("\n");
+      pending = done ? "" : lines.pop()!;
+      for (const line of lines) {
+        if (!line.startsWith("data: ")) continue;
         const data = JSON.parse(line.slice(6));
+        if (data.error) throw new Error(data.error);
         if (data.delta) opts.onDelta(data.delta);
-        if (data.done) opts.onDone(data);
-      } catch {
-        // ignore partial chunks
+        if (data.done) { opts.onDone(data); return; }
       }
+      if (done) throw new Error("Chat stream ended before completion");
     }
+  } catch (error) {
+    opts.onError?.(error instanceof Error ? error : new Error(String(error)));
+  } finally {
+    reader.releaseLock();
   }
 }
 
@@ -324,15 +408,16 @@ export interface TraceSummary {
   total_cost_usd: number;
 }
 
-export async function getTraces(params?: { limit?: number; model_id?: string }): Promise<TraceOut[]> {
+export async function getTraces(params?: { limit?: number; model_id?: string; hours?: number }): Promise<TraceOut[]> {
   const qs = new URLSearchParams();
   if (params?.limit) qs.set("limit", String(params.limit));
+  if (params?.hours) qs.set("hours", String(params.hours));
   if (params?.model_id) qs.set("model_id", params.model_id);
   return apiFetch<TraceOut[]>(`/traces?${qs}`);
 }
 
-export async function getTraceSummary(): Promise<TraceSummary> {
-  return apiFetch<TraceSummary>("/traces/summary");
+export async function getTraceSummary(hours?: number): Promise<TraceSummary> {
+  return apiFetch<TraceSummary>(`/traces/summary${hours ? "?hours="+hours : ""}`);
 }
 
 export async function createRating(
@@ -357,6 +442,7 @@ export interface DashboardStats {
   total_sessions: number;
   cost_today_usd: number;
   cost_yesterday_usd: number;
+  cost_month_usd: number;
 }
 
 export async function getDashboardStats(): Promise<DashboardStats> {
@@ -388,6 +474,7 @@ export interface FineTuneJobOut {
   final_loss: number | null;
   error_message: string | null;
   config: {
+    simulated?: boolean;
     lora_rank: number;
     lora_alpha: number;
     learning_rate: number;
@@ -517,11 +604,88 @@ export interface DocumentOut { id: number; filename: string; size_bytes: number;
 export async function getKnowledgeBases(): Promise<KnowledgeBaseOut[]> { return apiFetch<KnowledgeBaseOut[]>("/rag/knowledge-bases"); }
 export async function createKnowledgeBase(data: { name: string; description?: string; embedding_model: string }): Promise<KnowledgeBaseOut> { return apiFetch<KnowledgeBaseOut>("/rag/knowledge-bases", { method: "POST", body: JSON.stringify(data) }); }
 export async function deleteKnowledgeBase(id: number): Promise<void> { return apiFetch(`/rag/knowledge-bases/${id}`, { method: "DELETE" }); }
-export async function uploadDocument(kbId: number, file: File): Promise<DocumentOut> {
+export async function uploadDocument(kbId: number, file: File, chunkSize = 512, overlap = 64): Promise<DocumentOut> {
   const token = getToken();
   const form = new FormData(); form.append("file", file);
+  form.append("chunk_size", String(chunkSize));
+  form.append("overlap", String(overlap));
   const res = await fetch(`${BASE}/rag/knowledge-bases/${kbId}/documents`, { method: "POST", headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: form });
   if (!res.ok) { const b = await res.json().catch(() => ({})); throw new ApiError(res.status, b.detail ?? res.statusText); }
   return res.json();
 }
+export interface ChunkResult { rank: number; score: number; source: string; page: number | null; text: string }
+export function searchDocuments(id: number, query: string, limit: number, threshold: number): Promise<ChunkResult[]> {
+  const params = new URLSearchParams({ query, limit: String(limit), threshold: String(threshold) });
+  return apiFetch(`/rag/knowledge-bases/${id}/search?${params}`);
+}
+export function getDocuments(kbId: number): Promise<DocumentOut[]> { return apiFetch(`/rag/knowledge-bases/${kbId}/documents`); }
 export async function deleteDocument(kbId: number, docId: number): Promise<void> { return apiFetch(`/rag/knowledge-bases/${kbId}/documents/${docId}`, { method: "DELETE" }); }
+
+export interface NotificationSettings {
+  dailyBudget?: number; monthlyBudget?: number;
+  emailEnabled: boolean;
+  email: string | null;
+  webhookUrl: string | null;
+  events: { budgetWarn: boolean; budgetExceeded: boolean; providerError: boolean; newModel: boolean; fineTuneComplete: boolean };
+}
+export function getNotifications(): Promise<NotificationSettings> {
+  return apiFetch("/auth/notifications");
+}
+export function saveNotifications(data: NotificationSettings): Promise<NotificationSettings> {
+  return apiFetch("/auth/notifications", { method: "PUT", body: JSON.stringify(data) });
+}
+export function saveProfile(data: { display_name: string; email: string; organization: string }): Promise<UserResponse> {
+  return apiFetch("/auth/me", { method: "PATCH", body: JSON.stringify(data) });
+}
+
+export interface OllamaTag { training_source?: string | null; name: string; size: number; details?: { parameter_size?: string; family?: string }; remote_model?: string }
+export function getInstalledModels(): Promise<{ models: OllamaTag[] }> { return apiFetch("/ollama/models"); }
+export const modelKey = (m: CatalogueModel) => m.provider_slug + "::" + m.model_id;
+export function getFavourites(id?: number): CatalogueModel[] {
+  try { return JSON.parse(localStorage.getItem(`llmlab:favourites:${id ?? "guest"}`) ?? "[]"); } catch { return []; }
+}
+export async function saveFavourites(models: CatalogueModel[], id?: number) {
+  if (id) await writeSetting("favourites", {models});
+  localStorage.setItem(`llmlab:favourites:${id ?? "guest"}`, JSON.stringify(models));
+}
+
+export function getRuntimeStats(): Promise<{sessions:number; documents:number; document_bytes:number; jobs:number; traces:number; langfuse_configured:boolean; langfuse_host:string; email_configured:boolean}> {
+  return apiFetch("/dashboard/runtime");
+}
+
+export function getEmbeddingModels(): Promise<string[]> { return apiFetch("/ollama/embedding-models"); }
+export function updateKnowledgeBase(id:number,data:{name:string;description?:string;embedding_model:string}):Promise<KnowledgeBaseOut> {
+  return apiFetch(`/rag/knowledge-bases/${id}`,{method:"PATCH",body:JSON.stringify(data)});
+}
+
+export function getKeyLifetime(): Promise<number> {return apiFetch("/auth/key-lifetime");}
+export function saveKeyLifetime(days:number): Promise<number> {return apiFetch("/auth/key-lifetime?days="+days,{method:"PUT"});}
+
+export function writeSetting(name: string, value: object) {
+  return apiFetch("/auth/settings/"+name,{method:"PUT",body:JSON.stringify(value)});
+}
+
+export async function hydrateSettings(id: number) {
+  await Promise.all(["playground","favourites"].map(async name => {
+    const key = name === "playground" ? "playground:"+id : "llmlab:favourites:"+id;
+    const saved = await apiFetch<Record<string, unknown> | null>("/auth/settings/"+name);
+    if (saved) localStorage.setItem(key, JSON.stringify(name === "playground" ? saved : saved.models));
+    else {
+      const old = localStorage.getItem(key);
+      if (old) await writeSetting(name, name === "playground" ? JSON.parse(old) : {models: JSON.parse(old)});
+    }
+  }));
+}
+
+export async function changeFavourite(model:CatalogueModel, selected:boolean, userId:number) {
+  const models = await apiFetch<CatalogueModel[]>("/auth/settings/favourites",{
+    method:"PATCH",body:JSON.stringify({model,selected})
+  });
+  localStorage.setItem("llmlab:favourites:"+userId,JSON.stringify(models));
+  return models;
+}
+
+export function promptTransferKey() {
+  const auth = JSON.parse(localStorage.getItem("llmlab_auth") ?? "null");
+  return "llmlab_inject_prompt:" + (auth?.token === getToken() ? auth?.user?.id ?? "guest" : "guest");
+}

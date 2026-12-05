@@ -1,9 +1,16 @@
+import os
+from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from functools import lru_cache
 
 
+# Resolve .env relative to this file (project root), not the working directory
+# backend/app/core/config.py -> 4 levels up = project root
+_ENV_FILE = str(Path(__file__).resolve().parent.parent.parent.parent / ".env")
+
+
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore")
 
     # App
     app_name: str = "LLM Lab API"
@@ -29,6 +36,13 @@ class Settings(BaseSettings):
     langfuse_secret_key: str = ""
     langfuse_public_key: str = ""
     langfuse_host: str = "http://langfuse:3000"
+
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_sender: str = ""
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_starttls: bool = True
 
     # Ollama
     ollama_base_url: str = "http://ollama:11434"

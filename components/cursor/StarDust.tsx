@@ -20,6 +20,7 @@ export function StarDustCursor() {
   const particlesRef = useRef<Particle[]>([]);
   const mouseRef = useRef({ x: -100, y: -100 });
   const rafRef = useRef<number>(0);
+  let animating = false;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -50,6 +51,11 @@ export function StarDustCursor() {
           rotation: Math.random() * Math.PI * 2,
           rotSpeed: (Math.random() - 0.5) * 0.15,
         });
+      }
+      // Wake up the animation loop if it was paused
+      if (!animating) {
+        animating = true;
+        animate();
       }
     };
 
@@ -95,34 +101,49 @@ export function StarDustCursor() {
       c.arc(x, y, 2.5, 0, Math.PI * 2);
       c.fillStyle = dot;
       c.shadowColor = glow;
-      c.shadowBlur = 8;
+      c.shadowBlur = 6;   // reduced from 8
       c.fill();
       c.shadowBlur = 0;
     };
 
     const animate = () => {
+      if (!animating) return;
+
       const light = isLight();
 
-      // Switch canvas blend mode to match theme
+      // Set blend mode once per frame only when particles exist or cursor moved
       canvas.style.mixBlendMode = light ? "multiply" : "screen";
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
+      // Draw cursor immediately at current mouse position (zero lag)
       drawCursor(ctx, mouseRef.current.x, mouseRef.current.y, light);
 
-      particlesRef.current = particlesRef.current.filter((p) => p.alpha > 0);
+      // Filter out dead particles
+      const particles = particlesRef.current;
+      let alive = 0;
+      for (let i = 0; i < particles.length; i++) {
+        if (particles[i].alpha > 0) {
+          particles[alive++] = particles[i];
+        }
+      }
+      particles.length = alive;
+
+      if (alive === 0) {
+        // Nothing to draw besides cursor — pause the loop until next interaction
+        animating = false;
+        return;
+      }
 
       const particleColor = light
         ? (a: number) => `rgba(0,0,0,${a})`
         : (a: number) => `rgba(255,255,255,${a})`;
       const particleGlow = light ? "rgba(0,0,0,0.6)" : "rgba(255,255,255,0.9)";
 
-      for (const p of particlesRef.current) {
-        ctx.save();
+      // Batch-draw particles without save/restore per particle
+      for (const p of particles) {
         ctx.globalAlpha = p.alpha;
         ctx.fillStyle = particleColor(p.alpha);
-        ctx.shadowColor = particleGlow;
-        ctx.shadowBlur = 4 + p.size * 2;
 
         if (p.isStar) {
           ctx.translate(p.x, p.y);
@@ -136,8 +157,7 @@ export function StarDustCursor() {
           ctx.fill();
         }
 
-        ctx.restore();
-
+        // Physics update
         p.x += p.vx;
         p.y += p.vy;
         p.vy += 0.04;
@@ -174,6 +194,7 @@ export function StarDustCursor() {
     window.addEventListener("click", onClick);
 
     return () => {
+      animating = false;
       window.removeEventListener("resize", resize);
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("click", onClick);

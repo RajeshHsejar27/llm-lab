@@ -1,4 +1,6 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
+from .services.email_alerts import monitor
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from .core.config import get_settings
@@ -17,8 +19,15 @@ async def lifespan(app: FastAPI):
     # Seed initial data
     async with AsyncSessionLocal() as db:
         await seed_providers_and_models(db)
-    yield
-    await engine.dispose()
+    mail = asyncio.create_task(monitor()) if settings.smtp_host and settings.smtp_sender else None
+    try:
+        yield
+    finally:
+        if mail:
+            mail.cancel()
+            with suppress(asyncio.CancelledError):
+                await mail
+        await engine.dispose()
 
 
 app = FastAPI(

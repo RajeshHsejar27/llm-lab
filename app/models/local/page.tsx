@@ -1,5 +1,7 @@
 "use client";
 
+import { useToast } from "@/components/ui/Toast";
+
 import { useState, useEffect, useCallback } from "react";
 import {
   HardDrive,
@@ -31,26 +33,19 @@ async function apiFetch(path: string, init: RequestInit = {}) {
   });
 }
 
-const PULLABLE_MODELS = [
-  { name: "codellama:7b", desc: "Code Llama 7B — code generation & completion", size: "3.8 GB" },
-  { name: "llama3:70b", desc: "Llama 3 70B — most capable Llama model", size: "40.2 GB" },
-  { name: "deepseek-coder:6.7b", desc: "DeepSeek Coder 6.7B — specialized for code", size: "3.9 GB" },
-  { name: "qwen2:7b", desc: "Qwen 2 7B — multilingual, strong on code", size: "4.4 GB" },
-  { name: "solar:10.7b", desc: "SOLAR 10.7B — depth up-scaled fine-tuned model", size: "6.1 GB" },
-];
-
 function PullModal({ onClose, onPulled }: { onClose: () => void; onPulled?: () => void }) {
   const [search, setSearch] = useState("");
+  const { toast } = useToast();
   const [pulling, setPulling] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [progress, setProgress] = useState(0);
   const [progressLabel, setProgressLabel] = useState("");
 
-  const filtered = PULLABLE_MODELS.filter(
-    (m) =>
-      m.name.toLowerCase().includes(search.toLowerCase()) ||
-      m.desc.toLowerCase().includes(search.toLowerCase())
-  );
+  const name = search.trim().replace(/^ollama\s+pull\s+/, "");
+  const [library,setLibrary] = useState<string[]>([]);
+  useEffect(()=>{apiFetch("/ollama/library").then(r=>r.ok?r.json():[]).then(setLibrary).catch(()=>{});},[]);
+  const matches = library.filter(tag=>tag.includes(name.toLowerCase()));
+  const filtered = [...new Set([...(name ? [name] : []),...matches])].slice(0,40).map(name=>({name,desc:"Ollama library",size:""}));
 
   const handlePull = async (name: string) => {
     setPulling(name);
@@ -70,46 +65,30 @@ function PullModal({ onClose, onPulled }: { onClose: () => void; onPulled?: () =
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
 
+      let pending = "";
+      let success = false;
       while (true) {
-        const { done: streamDone, value } = await reader.read();
-        if (streamDone) break;
-        const text = decoder.decode(value);
-        for (const line of text.split("\n")) {
+        const { done, value } = await reader.read();
+        pending += decoder.decode(value, { stream: !done });
+        const lines = pending.split("\n");
+        pending = done ? "" : lines.pop()!;
+        for (const line of lines) {
           if (!line.startsWith("data: ")) continue;
-          try {
-            const data = JSON.parse(line.slice(6));
-            if (data.error) throw new Error(data.error);
-            const status = data.status ?? "";
-            setProgressLabel(status);
-            if (data.total && data.completed) {
-              setProgress(Math.round((data.completed / data.total) * 100));
-            } else if (status.includes("success") || status === "verifying sha256 digest") {
-              setProgress(100);
-            }
-          } catch {
-            // ignore parse errors on partial lines
-          }
+          const data = JSON.parse(line.slice(6));
+          if (data.error) throw new Error(data.error);
+          setProgressLabel(data.status ?? "");
+          if (data.total) setProgress(Math.round(100 * data.completed / data.total));
+          if (data.status === "success") success = true;
         }
+        if (done) break;
       }
-
+      if (!success) throw new Error("Download ended before installation completed");
       setPulling(null);
       setDone(name);
       onPulled?.();
-    } catch {
-      // fallback to mock animation if backend not reachable
-      setProgressLabel("Downloading...");
-      const interval = setInterval(() => {
-        setProgress((p) => {
-          if (p >= 100) {
-            clearInterval(interval);
-            setPulling(null);
-            setDone(name);
-            onPulled?.();
-            return 100;
-          }
-          return p + Math.random() * 8 + 2;
-        });
-      }, 200);
+    } catch (error) {
+      setPulling(null);
+      toast(error instanceof Error ? error.message : "Download failed", "error");
     }
   };
 
@@ -124,7 +103,7 @@ function PullModal({ onClose, onPulled }: { onClose: () => void; onPulled?: () =
           <div>
             <h3 className="text-[16px] font-bold text-white">Pull Model</h3>
             <p className="text-[11px] text-white/40 mt-0.5">
-              Download from Ollama Hub
+              <a href="https://ollama.com/library" target="_blank" rel="noreferrer" className="underline">Browse the live Ollama library</a>
             </p>
           </div>
           <button
@@ -214,38 +193,45 @@ function ollamaToLocal(m: Record<string, unknown>, idx: number) {
     displayName: name,
     parameters: String(details.parameter_size ?? "?"),
     size: sizeGB,
-    quantization: String(details.quantization_level ?? "Q4"),
+    quantization: String(details.quantization_level ?? "—"),
     status: "loaded" as const,
     memoryUsage: "—",
-    lastUsed: "just now",
+    lastUsed: m.modified_at ? new Date(String(m.modified_at)).toLocaleDateString() : "—",
     isCustom: false,
   };
 }
 
 export default function LocalModelsPage() {
+  const {toast} = useToast();
   const [showPull, setShowPull] = useState(false);
-  const [models, setModels] = useState(LOCAL_MODELS);
+  const [models, setModels] = useState<Array<Omit<ReturnType<typeof ollamaToLocal>, "status"> & {status:"loaded"|"idle"}>>([]);
   const [ollamaOnline, setOllamaOnline] = useState<boolean | null>(null);
 
+  const [endpoint, setEndpoint] = useState("");
+  const [reason, setReason] = useState("");
   const loadModels = useCallback(async () => {
     try {
       const res = await apiFetch("/ollama/models");
       if (res.ok) {
         const data = await res.json();
         const ollamaModels = (data.models ?? []) as Record<string, unknown>[];
-        if (ollamaModels.length > 0) {
-          setModels(ollamaModels.map(ollamaToLocal));
-        }
+        setEndpoint(data.endpoint);
+        const running = new Map<string, number>((data.running ?? []).map((m: {name: string; size_vram: number}) => [m.name, m.size_vram]));
+        setModels(ollamaModels.map((m, i) => {
+          const row = ollamaToLocal(m, i);
+          return { ...row, status: running.has(row.name) ? "loaded" : "idle",
+            memoryUsage: running.has(row.name) ? ((running.get(row.name) ?? 0) / 2 ** 30).toFixed(2) + " GB VRAM" : "—" };
+        }));
         setOllamaOnline(true);
       } else {
-        setOllamaOnline(false);
+        setModels([]); setReason(res.status === 409 ? "Not configured" : res.status === 401 ? "Sign in required" : "Offline"); setOllamaOnline(false);
       }
     } catch {
-      setOllamaOnline(false);
+      setModels([]); setReason("Offline"); setOllamaOnline(false);
     }
   }, []);
 
-  useEffect(() => { loadModels(); }, [loadModels]);
+  useEffect(() => { loadModels(); const timer = setInterval(loadModels, 15000); return () => clearInterval(timer); }, [loadModels]);
 
   const totalSize = models.reduce((sum, m) => {
     const gb = parseFloat(m.size);
@@ -266,7 +252,7 @@ export default function LocalModelsPage() {
           </p>
         </div>
         <button
-          onClick={() => setShowPull(true)}
+          disabled={!ollamaOnline} onClick={() => setShowPull(true)}
           className="glass-md rounded-xl px-5 py-2.5 text-[12px] font-bold text-white border border-[rgba(255,255,255,0.18)] hover:bg-white/10 hover:border-white/30 transition-all duration-200 flex items-center gap-2"
         >
           <Plus size={14} />
@@ -294,7 +280,7 @@ export default function LocalModelsPage() {
           },
           {
             label: "Ollama status",
-            value: "Running",
+            value: ollamaOnline === null ? "Checking…" : ollamaOnline ? "Running" : reason,
             icon: CheckCircle,
           },
         ].map((s) => (
@@ -320,16 +306,16 @@ export default function LocalModelsPage() {
       {/* Ollama status bar */}
       <div className="glass rounded-2xl px-5 py-3.5 border border-[rgba(255,255,255,0.1)] flex items-center gap-4 mb-6 animate-slide-up">
         <div className="flex items-center gap-2">
-          <div className={`w-2 h-2 rounded-full ${ollamaOnline === false ? "bg-red-400/60" : "status-connected animate-pulse-slow"}`} />
+          <div className={`w-2 h-2 rounded-full ${ollamaOnline === true ? "status-connected" : "bg-white/25"}`} />
           <span className="text-[12px] font-semibold text-white/80">Ollama server</span>
           {ollamaOnline === false && (
             <span className="flex items-center gap-1 text-[10px] text-red-300/60">
-              <AlertCircle size={10} /> Not reachable
+              <AlertCircle size={10} /> {reason}
             </span>
           )}
         </div>
         <div className="text-[11px] text-white/40 font-mono">
-          http://localhost:11434
+          {ollamaOnline ? endpoint : <a className="underline" href="/providers">Configure local Ollama</a>}
         </div>
         <div className="ml-auto text-[11px] text-white/40">
           {loadedCount} model{loadedCount !== 1 ? "s" : ""} in memory ·{" "}
@@ -352,7 +338,7 @@ export default function LocalModelsPage() {
                 "Quantization",
                 "Status",
                 "Memory",
-                "Last Used",
+                "Modified",
                 "Actions",
               ].map((h) => (
                 <th
@@ -433,33 +419,19 @@ export default function LocalModelsPage() {
                   <div className="flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
                     <button
                       className="glass rounded-lg p-2 border border-[rgba(255,255,255,0.08)] text-white/40 hover:text-white/80 hover:border-[rgba(255,255,255,0.2)] transition-all duration-200"
-                      title="Open in Playground"
+                      onClick={() => location.assign(`/playground?provider=ollama&model=${encodeURIComponent(m.name)}`)} title="Open in Playground"
                     >
                       <FlaskConical size={13} />
                     </button>
-                    {m.status === "loaded" ? (
-                      <button
-                        className="glass rounded-lg p-2 border border-[rgba(255,255,255,0.08)] text-white/40 hover:text-white/70 transition-all duration-200"
-                        title="Unload from memory"
-                      >
-                        <StopCircle size={13} />
-                      </button>
-                    ) : (
-                      <button
-                        className="glass rounded-lg p-2 border border-[rgba(255,255,255,0.08)] text-white/40 hover:text-white/70 transition-all duration-200"
-                        title="Load into memory"
-                      >
-                        <Play size={13} />
-                      </button>
-                    )}
                     <button
                       onClick={async () => {
                         if (!confirm(`Delete ${m.name}?`)) return;
                         try {
-                          await apiFetch(`/ollama/models/${encodeURIComponent(m.name)}`, { method: "DELETE" });
+                          const result = await apiFetch(`/ollama/models/${encodeURIComponent(m.name)}`, { method: "DELETE" });
+                          if (!result.ok) throw new Error("Ollama rejected the deletion");
                           await loadModels();
                         } catch {
-                          setModels((ms) => ms.filter((x) => x.id !== m.id));
+                          toast("Could not delete the installed model", "error");
                         }
                       }}
                       className="glass rounded-lg p-2 border border-[rgba(255,255,255,0.08)] text-white/30 hover:text-red-300/70 hover:border-red-300/20 transition-all duration-200"

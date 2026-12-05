@@ -32,7 +32,7 @@ export function OnboardingModal() {
 
   return (
     <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[9998] flex items-center justify-center p-4">
-      <div className="glass-heavy rounded-3xl border border-[rgba(255,255,255,0.12)] w-full max-w-lg p-8 animate-slide-up">
+      <div className="surface glass-heavy rounded-3xl border border-[rgba(255,255,255,0.12)] w-full max-w-lg p-8 animate-slide-up">
         {/* Step dots */}
         <div className="flex items-center justify-center gap-2 mb-8">
           {[1, 2, 3].map((n) => (

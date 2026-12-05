@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useMemo, useEffect } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useState, useMemo, useEffect } from "react";
 import {
   Search,
   SlidersHorizontal,
@@ -13,13 +14,14 @@ import {
 } from "lucide-react";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { MODELS as MOCK_MODELS, PROVIDERS } from "@/lib/mock-data";
-import { getModels, type ModelOut } from "@/lib/api-client";
+import Link from "next/link";
+import { getCatalogueModels, type CatalogueModel } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 
 // Normalise API model into the shape the rest of this component expects
 type Model = (typeof MOCK_MODELS)[0];
 
-function apiToModel(m: ModelOut): Model {
+function apiToModel(m: CatalogueModel): Model {
   return {
     id: m.model_id,
     provider: m.provider_slug,
@@ -69,7 +71,7 @@ function ModelCard({
   return (
     <div
       onClick={onClick}
-      className="glass rounded-2xl p-5 border border-[rgba(255,255,255,0.08)] hover:border-[rgba(255,255,255,0.18)] hover:bg-[rgba(255,255,255,0.06)] transition-all duration-300 group animate-slide-up flex flex-col gap-3"
+      className="catalogue-card glass rounded-2xl p-5 border border-[rgba(255,255,255,0.08)] hover:border-[rgba(255,255,255,0.18)] hover:bg-[rgba(255,255,255,0.06)] transition-all duration-300 group animate-slide-up flex flex-col gap-3"
     >
       {/* Header */}
       <div className="flex items-start justify-between">
@@ -281,9 +283,9 @@ function ModelDetail({
         </div>
 
         <div className="px-6 py-4 border-t border-[rgba(255,255,255,0.07)]">
-          <button className="w-full glass-md rounded-xl py-3 text-[12px] font-semibold text-white border border-[rgba(255,255,255,0.18)] hover:bg-white/10 hover:border-white/30 transition-all duration-200 flex items-center justify-center gap-2">
+          <Link href={`/playground?provider=${encodeURIComponent(m.provider)}&model=${encodeURIComponent(m.id)}`} className="w-full glass-md rounded-xl py-3 text-[12px] font-semibold text-white border border-[rgba(255,255,255,0.18)] hover:bg-white/10 hover:border-white/30 transition-all duration-200 flex items-center justify-center gap-2">
             Add to Playground <ArrowRight size={13} />
-          </button>
+          </Link>
         </div>
       </div>
     </div>
@@ -291,24 +293,31 @@ function ModelDetail({
 }
 
 export default function CataloguePage() {
-  const [models, setModels] = useState<Model[]>(MOCK_MODELS);
+  return <Suspense><CatalogueContents /></Suspense>;
+}
+
+function CatalogueContents() {
+  const query = useSearchParams().get("q") ?? "";
+  const [models, setModels] = useState<Model[]>([]);
+  const [status, setStatus] = useState("Loading models…");
   const [search, setSearch] = useState("");
   const [selectedProvider, setSelectedProvider] = useState<string | null>(null);
   const [showFree, setShowFree] = useState(false);
   const [selected, setSelected] = useState<Model | null>(null);
 
+  useEffect(() => {setSearch(query);setSelectedProvider(null);setShowFree(false);},[query]);
   useEffect(() => {
-    getModels()
-      .then((data) => { if (data.length > 0) setModels(data.map(apiToModel)); })
-      .catch(() => { /* keep mock data */ });
+    getCatalogueModels()
+      .then((data) => { setModels(data.map(apiToModel)); setStatus(data.length ? "No matching models" : "Connect a provider to view available models"); })
+      .catch(() => { setStatus("Model catalogue unavailable"); });
   }, []);
 
   const filtered = useMemo(() => {
     return models.filter((m) => {
-      if (search && !m.name.toLowerCase().includes(search.toLowerCase()))
+      if (search && ![m.name,m.id,m.provider].join(" ").toLowerCase().includes(search.toLowerCase()))
         return false;
       if (selectedProvider && m.provider !== selectedProvider) return false;
-      if (showFree && m.costIn !== 0) return false;
+      if (showFree && (m.costIn !== 0 || m.costOut !== 0)) return false;
       return true;
     });
   }, [models, search, selectedProvider, showFree]);
@@ -337,7 +346,7 @@ export default function CataloguePage() {
                 {models.length}
               </span>
             </button>
-            {PROVIDERS.map((p) => {
+            {[...PROVIDERS, {id:"ollama-cloud",name:"Ollama Cloud"}].map((p) => {
               const count = models.filter((m) => m.provider === p.id).length;
               return (
                 <button
@@ -427,8 +436,9 @@ export default function CataloguePage() {
         {/* Grid */}
         <div className="flex-1 overflow-y-auto p-6">
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {filtered.length === 0 && <p role="status">{status}{!models.length && <a href="/providers" className="block underline mt-3">Connect a provider</a>}</p>}
             {filtered.map((m) => (
-              <ModelCard key={m.id} m={m} onClick={() => setSelected(m)} />
+              <ModelCard key={m.provider + "/" + m.id} m={m} onClick={() => setSelected(m)} />
             ))}
           </div>
         </div>

@@ -1,5 +1,9 @@
 "use client";
+import {writeSetting} from "@/lib/api-client";
+import {lightAccents} from "@/lib/light-accents";
 
+import { defaults, readPreferences } from "@/lib/playground-preferences";
+import { getKeyLifetime, saveKeyLifetime, getRuntimeStats, saveProfile, getNotifications, saveNotifications, getToken, getDashboardStats, type DashboardStats } from "@/lib/api-client";
 import { useState, useEffect, useCallback } from "react";
 import { useAuth } from "@/lib/auth-context";
 import {
@@ -123,8 +127,9 @@ function applyTheme(accent: string, fontSize: string, bgIntensity: string) {
   const fontDef     = FONT_SIZES.find((f) => f.id === fontSize) ?? FONT_SIZES[1];
   const bgDef       = BG_INTENSITIES.find((b) => b.id === bgIntensity) ?? BG_INTENSITIES[1];
   const root = document.documentElement;
-  root.style.setProperty("--accent", accentDef.hex);
-  root.style.setProperty("--accent-muted", accentDef.hex + "33");
+  const hex = root.dataset.theme === "light" ? lightAccents[accentDef.id] : accentDef.hex;
+  root.style.setProperty("--accent", hex);
+  root.style.setProperty("--accent-muted", hex + "33");
   root.style.setProperty("--base-font-size", fontDef.css);
   root.style.setProperty("--glass-blur", bgDef.blur);
   root.style.setProperty("--glass-bg", bgDef.bg);
@@ -142,7 +147,7 @@ function AppearanceSection() {
     localStorage.setItem("llmlab_theme", theme);
   }, [theme]);
   useEffect(() => {
-    if (theme === "dark") {
+    {
       applyTheme(accent, fontSize, bgIntensity);
       localStorage.setItem("llmlab_accent", accent);
       localStorage.setItem("llmlab_fontsize", fontSize);
@@ -159,7 +164,8 @@ function AppearanceSection() {
     setTimeout(() => setSaved(false), 2000);
   };
 
-  const accentDef = ACCENTS.find((a) => a.id === accent) ?? ACCENTS[0];
+  const palette = theme === "light" ? ACCENTS.map(a=>({...a,hex:lightAccents[a.id],label:a.id==="none"?"Slate":a.label})) : ACCENTS;
+  const accentDef = palette.find((a) => a.id === accent) ?? ACCENTS[0];
 
   return (
     <div className="space-y-5">
@@ -210,9 +216,9 @@ function AppearanceSection() {
         <div className="px-6 py-5 space-y-5">
           {/* Swatches */}
           <div className="flex flex-wrap gap-2.5">
-            {ACCENTS.map((a) => {
+            {palette.map((a) => {
               const isSelected = accent === a.id;
-              const swatchBg = a.id === "none" ? "rgba(255,255,255,0.18)" : a.hex;
+              const swatchBg = a.hex;
               return (
                 <button
                   key={a.id}
@@ -236,7 +242,7 @@ function AppearanceSection() {
                   </div>
                   <span
                     className="text-[9px] font-semibold uppercase tracking-wide transition-colors"
-                    style={{ color: isSelected ? accentDef.hex : "rgba(255,255,255,0.35)" }}
+                    style={{ color: isSelected ? accentDef.hex : theme === "light" ? "#535d69" : "#b6bdc8" }}
                   >
                     {a.label}
                   </span>
@@ -371,15 +377,30 @@ function AppearanceSection() {
 }
 
 function ProfileSection() {
-  const { user } = useAuth();
+  const { user, refresh } = useAuth();
+  const [fields, setFields] = useState({
+    display_name: user?.display_name ?? "", email: user?.email ?? "", organization: user?.organization ?? "",
+  });
   const [saved, setSaved] = useState(false);
-  const displayName = user?.display_name ?? "Rajesh N";
-  const email = user?.email ?? "rajesh.n2@cognizant.com";
-  const initials = displayName.split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase();
-  const handleSave = () => {
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
-  };
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const displayName = user?.display_name ?? "";
+  const email = user?.email ?? "";
+  const initials = displayName.split(" ").map(w => w[0]).join("").slice(0, 2).toUpperCase();
+  async function handleSave() {
+    setBusy(true);
+    setError("");
+    try {
+      const updated = await saveProfile(fields);
+      setFields({ display_name: updated.display_name ?? "", email: updated.email, organization: updated.organization ?? "" });
+      await refresh();
+      setSaved(true);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Could not save profile");
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <div className="space-y-6">
       <div className="glass rounded-2xl p-6 border border-[rgba(255,255,255,0.08)]">
@@ -399,17 +420,9 @@ function ProfileSection() {
 
         <div className="space-y-4">
           {[
-            { label: "Display Name", placeholder: displayName, type: "text" },
-            {
-              label: "Email",
-              placeholder: email,
-              type: "email",
-            },
-            {
-              label: "Organization",
-              placeholder: "Cognizant",
-              type: "text",
-            },
+            { label: "Display Name", key: "display_name" as const, type: "text" },
+            { label: "Email", key: "email" as const, type: "email" },
+            { label: "Organization", key: "organization" as const, type: "text" },
           ].map((f) => (
             <div key={f.label}>
               <label className="text-[11px] font-semibold text-white/40 uppercase tracking-widest mb-2 block">
@@ -417,16 +430,20 @@ function ProfileSection() {
               </label>
               <input
                 type={f.type}
-                placeholder={f.placeholder}
-                defaultValue={f.placeholder}
+                aria-label={f.label}
+                disabled={busy}
+                value={fields[f.key]}
+                onChange={e => { setFields({ ...fields, [f.key]: e.target.value }); setSaved(false); }}
                 className="w-full glass rounded-xl px-4 py-3 text-[13px] text-white/80 border border-[rgba(255,255,255,0.1)] focus:border-[rgba(255,255,255,0.25)] outline-none transition-all duration-200 bg-transparent font-medium"
               />
             </div>
           ))}
         </div>
 
+        {error && <p role="alert">{error}</p>}
         <div className="mt-5 flex justify-end">
           <button
+            disabled={busy}
             onClick={handleSave}
             className={cn(
               "glass-md rounded-xl px-5 py-2.5 text-[12px] font-bold border transition-all duration-300 flex items-center gap-2",
@@ -458,6 +475,17 @@ function PlaygroundSection() {
   const [defaultProvider, setDefaultProvider] = useState("anthropic");
   const [defaultTemp, setDefaultTemp] = useState(0.7);
 
+  const {user} = useAuth();
+  const [message,setMessage] = useState("");
+  useEffect(() => {
+    const p = readPreferences(user?.id);
+    setStreaming(p.streaming);setAutoSave(p.autoSave);setSyncSettings(p.syncSettings);setDefaultProvider(p.defaultProvider);setDefaultTemp(p.defaultTemp);
+  },[user]);
+  async function save() {
+    if (user) {try {await writeSetting("playground",{streaming,autoSave,syncSettings,defaultProvider,defaultTemp});} catch {setMessage("Save failed");return;}}
+    localStorage.setItem(`playground:${user?.id ?? "guest"}`, JSON.stringify({streaming,autoSave,syncSettings,defaultProvider,defaultTemp}));
+    setMessage(user ? "Account preferences saved" : "Preferences saved for this browser");
+  }
   return (
     <div className="glass rounded-2xl border border-[rgba(255,255,255,0.08)] overflow-hidden">
       <div className="px-6 py-4 border-b border-[rgba(255,255,255,0.06)]">
@@ -493,7 +521,7 @@ function PlaygroundSection() {
             onChange={(e) => setDefaultProvider(e.target.value)}
             className="glass rounded-xl px-3 py-2 text-[12px] text-white/70 border border-[rgba(255,255,255,0.1)] focus:border-[rgba(255,255,255,0.22)] outline-none bg-transparent font-medium"
           >
-            <option value="anthropic" className="bg-black">Anthropic</option>
+            <option value="">First available</option><option value="groq">Groq</option><option value="gemini">Gemini</option><option value="ollama-cloud">Ollama Cloud</option><option value="anthropic" className="bg-black">Anthropic</option>
             <option value="openai" className="bg-black">OpenAI</option>
             <option value="openrouter" className="bg-black">OpenRouter</option>
             <option value="ollama" className="bg-black">Ollama (local)</option>
@@ -518,164 +546,67 @@ function PlaygroundSection() {
             </span>
           </div>
         </SettingRow>
+        <button className="glass rounded-xl px-4 py-2 my-4" onClick={save}>Save playground preferences</button> <span role="status">{message}</span>
       </div>
     </div>
   );
 }
 
-function ObservabilitySection() {
-  const [enabled, setEnabled] = useState(true);
-  const [traceLevel, setTraceLevel] = useState<"full" | "minimal" | "none">("full");
-
-  return (
-    <div className="glass rounded-2xl border border-[rgba(255,255,255,0.08)] overflow-hidden">
-      <div className="px-6 py-4 border-b border-[rgba(255,255,255,0.06)]">
-        <h3 className="text-[13px] font-semibold text-white">
-          Observability & Tracing
-        </h3>
-      </div>
-      <div className="px-6">
-        <SettingRow
-          label="Enable Langfuse tracing"
-          description="Send traces to your Langfuse instance for observability"
-        >
-          <Toggle checked={enabled} onChange={() => setEnabled(!enabled)} />
-        </SettingRow>
-
-        {enabled && (
-          <>
-            <SettingRow label="Langfuse Public Key">
-              <input
-                type="password"
-                defaultValue="pk-lf-••••••••••••••••••"
-                className="glass rounded-xl px-3.5 py-2 text-[12px] text-white/60 border border-[rgba(255,255,255,0.1)] focus:border-[rgba(255,255,255,0.22)] outline-none bg-transparent font-mono w-56"
-              />
-            </SettingRow>
-            <SettingRow label="Langfuse Host">
-              <input
-                type="url"
-                defaultValue="https://cloud.langfuse.com"
-                className="glass rounded-xl px-3.5 py-2 text-[12px] text-white/60 border border-[rgba(255,255,255,0.1)] focus:border-[rgba(255,255,255,0.22)] outline-none bg-transparent font-mono w-56"
-              />
-            </SettingRow>
-            <SettingRow
-              label="Trace detail level"
-              description="Full traces include complete prompts and responses"
-            >
-              <div className="flex gap-1.5">
-                {(["full", "minimal", "none"] as const).map((level) => (
-                  <button
-                    key={level}
-                    onClick={() => setTraceLevel(level)}
-                    className={cn(
-                      "glass rounded-lg px-3 py-1.5 text-[11px] font-semibold capitalize border transition-all duration-200",
-                      traceLevel === level
-                        ? "glass-md border-[rgba(255,255,255,0.2)] text-white"
-                        : "border-[rgba(255,255,255,0.07)] text-white/35 hover:text-white/60"
-                    )}
-                  >
-                    {level}
-                  </button>
-                ))}
-              </div>
-            </SettingRow>
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function StorageSection() {
-  return (
-    <div className="space-y-4">
-      <div className="glass rounded-2xl border border-[rgba(255,255,255,0.08)] overflow-hidden">
-        <div className="px-6 py-4 border-b border-[rgba(255,255,255,0.06)]">
-          <h3 className="text-[13px] font-semibold text-white">
-            Data & Storage
-          </h3>
-        </div>
-        <div className="px-6">
-          {[
-            {
-              label: "Playground sessions",
-              size: "14.2 MB",
-              count: "47 sessions",
-            },
-            { label: "Training datasets", size: "284 MB", count: "3 files" },
-            {
-              label: "Fine-tuned models",
-              size: "4.8 GB",
-              count: "1 model",
-            },
-            { label: "Observability traces", size: "3.1 MB", count: "1,284 traces" },
-          ].map((item) => (
-            <div
-              key={item.label}
-              className="flex items-center justify-between py-4 border-b border-[rgba(255,255,255,0.05)] last:border-0"
-            >
-              <div>
-                <div className="text-[13px] font-medium text-white/80">
-                  {item.label}
-                </div>
-                <div className="text-[11px] text-white/35 mt-0.5">
-                  {item.count}
-                </div>
-              </div>
-              <div className="flex items-center gap-4">
-                <span className="text-[13px] font-bold text-white/60 font-mono">
-                  {item.size}
-                </span>
-                <button className="glass rounded-lg p-2 border border-[rgba(255,255,255,0.08)] text-white/30 hover:text-red-300/60 hover:border-red-300/20 transition-all duration-200">
-                  <Trash2 size={13} />
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <button className="glass rounded-2xl px-5 py-3.5 border border-[rgba(255,255,255,0.1)] hover:border-[rgba(255,255,255,0.2)] text-[12px] font-semibold text-white/60 hover:text-white/90 transition-all duration-200 flex items-center gap-2">
-        <Download size={14} />
-        Export all data as JSON
-      </button>
-    </div>
-  );
+function RuntimeSection({storage}: {storage: boolean}) {
+  const [data,setData] = useState<Awaited<ReturnType<typeof getRuntimeStats>> | null>(null);
+  const [error,setError] = useState("");
+  useEffect(() => { getRuntimeStats().then(setData).catch(() => setError("Sign in or reconnect to load account statistics")); },[]);
+  if (!data) return <p>{error || "Loading…"}</p>;
+  const entries = storage ? [["Saved sessions",data.sessions],["Knowledge base documents",data.documents],["Document uploads (bytes)",data.document_bytes],["Training jobs",data.jobs],["Traces",data.traces]]
+    : [["Recorded traces",data.traces],["Langfuse configuration",data.langfuse_configured ? "Configured" : "Not configured"],["Langfuse host",data.langfuse_configured ? data.langfuse_host : "—"]];
+  return <div className="glass rounded-2xl p-6">{entries.map(([label,value]) => <SettingRow key={label} label={String(label)}><span>{value}</span></SettingRow>)}</div>;
 }
 
 function BudgetsSection() {
+  const {user} = useAuth();
   const [dailyBudget, setDailyBudget] = useState("10.00");
   const [monthlyBudget, setMonthlyBudget] = useState("200.00");
   const [warnAt80, setWarnAt80] = useState(true);
   const [savedDaily, setSavedDaily] = useState(false);
   const [savedMonthly, setSavedMonthly] = useState(false);
 
-  // Mock current spend (would come from getDashboardStats in production)
-  const todaySpend = 2.34;
-  const monthSpend = 47.82;
+  const [stats, setStats] = useState<DashboardStats | null>(null);
+  useEffect(() => {
+    getDashboardStats().then(setStats).catch(() => setStats(null));
+    getNotifications().then(p=>{setDailyBudget(String(p.dailyBudget ?? 10));setMonthlyBudget(String(p.monthlyBudget ?? 200));}).catch(()=>{});
+    setWarnAt80(localStorage.getItem("llmlab_budget_warning:"+user?.id) !== "false");
+  }, []);
+  const todaySpend = stats?.cost_today_usd ?? 0;
+  const monthSpend = stats?.cost_month_usd ?? 0;
 
   const dailyLimit = parseFloat(dailyBudget) || 10;
   const monthlyLimit = parseFloat(monthlyBudget) || 200;
   const dailyPct = Math.min(100, (todaySpend / dailyLimit) * 100);
   const monthlyPct = Math.min(100, (monthSpend / monthlyLimit) * 100);
 
-  const handleSaveDaily = () => {
+  const [budgetError,setBudgetError] = useState("");
+  const handleSaveDaily = async () => {
+    if (!(Number(dailyBudget) > 0)) return;
+    try {await saveNotifications({...(await getNotifications()), dailyBudget:Number(dailyBudget)});setBudgetError("");} catch {setBudgetError("Could not save budget");return;}
     setSavedDaily(true);
     setTimeout(() => setSavedDaily(false), 2000);
   };
-  const handleSaveMonthly = () => {
+  const handleSaveMonthly = async () => {
+    if (!(Number(monthlyBudget) > 0)) return;
+    try {await saveNotifications({...(await getNotifications()), monthlyBudget:Number(monthlyBudget)});setBudgetError("");} catch {setBudgetError("Could not save budget");return;}
     setSavedMonthly(true);
     setTimeout(() => setSavedMonthly(false), 2000);
   };
 
   return (
     <div className="space-y-5">
+      {budgetError && <p role="alert">{budgetError}</p>}
       {/* Current spend progress */}
       <div className="glass rounded-2xl border border-[rgba(255,255,255,0.08)] overflow-hidden">
         <div className="px-6 py-4 border-b border-[rgba(255,255,255,0.06)]">
           <h3 className="text-[13px] font-semibold text-white">Current Spend</h3>
         </div>
-        <div className="px-6 py-5 space-y-5">
+        {stats ? <div className="px-6 py-5 space-y-5">
           {/* Daily */}
           <div>
             <div className="flex items-center justify-between text-[12px] mb-2">
@@ -708,7 +639,7 @@ function BudgetsSection() {
             </div>
             <div className="text-[10px] text-white/30 mt-1">{monthlyPct.toFixed(0)}% of monthly budget used</div>
           </div>
-        </div>
+        </div> : <p className="p-6 text-sm">Spend data unavailable</p>}
       </div>
 
       {/* Budget inputs */}
@@ -824,7 +755,7 @@ function BudgetsSection() {
             label="Warn at 80% of budget"
             description="Show a warning when daily or monthly spend reaches 80% of your set limit"
           >
-            <Toggle checked={warnAt80} onChange={() => setWarnAt80(!warnAt80)} />
+            <Toggle checked={warnAt80} onChange={() => { localStorage.setItem("llmlab_budget_warning:"+user?.id, String(!warnAt80)); setWarnAt80(!warnAt80); }} />
           </SettingRow>
         </div>
       </div>
@@ -833,8 +764,9 @@ function BudgetsSection() {
 }
 
 function NotificationsSection() {
+  const [mailConfigured,setMailConfigured] = useState<boolean|null>(null);
   const [emailEnabled, setEmailEnabled] = useState(true);
-  const [email, setEmail] = useState("rajesh.n2@cognizant.com");
+  const [email, setEmail] = useState("");
   const [events, setEvents] = useState({
     budgetWarn: true,
     budgetExceeded: true,
@@ -846,24 +778,72 @@ function NotificationsSection() {
   const [testDone, setTestDone] = useState(false);
   const [saved, setSaved] = useState(false);
 
-  const toggleEvent = (key: keyof typeof events) =>
-    setEvents((e) => ({ ...e, [key]: !e[key] }));
+  const [ready, setReady] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let current = true;
+    getRuntimeStats().then(stats=>{if(current)setMailConfigured(stats.email_configured);}).catch(()=>{});
+    getNotifications().then(data => {
+      if (!current) return;
+      setEmailEnabled(data.emailEnabled);
+      setEmail(data.email ?? "");
+      setEvents(data.events);
+      setWebhookUrl(data.webhookUrl ?? "");
+      setError("");
+      setReady(true);
+    }).catch(() => { if (current) setError("Could not load notification preferences"); });
+    return () => { current = false; };
+  }, [attempt]);
 
-  const handleTest = () => {
-    setTestDone(true);
-    setTimeout(() => setTestDone(false), 2000);
+  const toggleEvent = (key: keyof typeof events) => {
+    setSaved(false);
+    setEvents(e => ({ ...e, [key]: !e[key] }));
   };
 
+  async function handleSave() {
+    setError("");
+    setBusy(true);
+    try {
+      await saveNotifications({ ...(await getNotifications()), emailEnabled, email: email.trim() || null, events, webhookUrl: webhookUrl.trim() || null });
+      setSaved(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save notifications");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function handleTest() {
+    setBusy(true);
+    setError("");
+    setTestDone(false);
+    try {
+      const url = new URL(webhookUrl);
+      if (!["https:", "http:"].includes(url.protocol)) throw new Error("Enter an HTTP or HTTPS webhook URL");
+      const res = await fetch(url, { method: "POST", credentials: "omit", redirect: "error",
+        referrerPolicy: "no-referrer", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ event: "llmlab.test" }), signal: AbortSignal.timeout(10000) });
+      if (!res.ok) throw new Error(`Webhook returned HTTP ${res.status}`);
+      setTestDone(true);
+    } catch (e) {
+      setError(e instanceof TypeError ? "Delivery could not be confirmed. Check the URL and its browser CORS settings." : e instanceof Error ? e.message : "Webhook test failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!ready) return <p role="status">{error || "Loading notification preferences…"} {error && <button onClick={() => setAttempt(n => n + 1)}>Retry</button>}</p>;
   return (
-    <div className="space-y-5">
+    <fieldset disabled={busy} className="space-y-5" onChange={() => setSaved(false)}>
+      {error && <p role="alert">{error}</p>}
       <div className="glass rounded-2xl border border-[rgba(255,255,255,0.08)] overflow-hidden">
         <div className="px-6 py-4 border-b border-[rgba(255,255,255,0.06)]">
           <h3 className="text-[13px] font-semibold text-white">Email Alerts</h3>
-          <p className="text-[11px] text-white/35 mt-0.5">Receive notifications via email</p>
+          <p className="text-[11px] text-white/35 mt-0.5">{mailConfigured === null ? "Checking mail configuration…" : mailConfigured ? "SMTP configured. The server checks saved alert events every minute." : "Email delivery is off. Configure SMTP_HOST and SMTP_SENDER on the backend to enable outgoing alerts."}</p>
         </div>
         <div className="px-6">
           <SettingRow label="Enable email alerts" description="Send important alerts to your email address">
-            <Toggle checked={emailEnabled} onChange={() => setEmailEnabled(!emailEnabled)} />
+            <Toggle checked={emailEnabled} onChange={() => { setSaved(false); setEmailEnabled(!emailEnabled); }} />
           </SettingRow>
           {emailEnabled && (
             <SettingRow label="Email address">
@@ -908,7 +888,7 @@ function NotificationsSection() {
             <input
               type="url"
               value={webhookUrl}
-              onChange={(e) => setWebhookUrl(e.target.value)}
+              onChange={(e) => { setWebhookUrl(e.target.value); setTestDone(false); }}
               placeholder="https://your-service.example.com/webhook"
               className="flex-1 glass rounded-xl px-3.5 py-2.5 text-[12px] text-white/70 border border-[rgba(255,255,255,0.1)] focus:border-[rgba(255,255,255,0.22)] outline-none bg-transparent font-mono"
             />
@@ -928,7 +908,7 @@ function NotificationsSection() {
 
       <div className="flex justify-end">
         <button
-          onClick={() => { setSaved(true); setTimeout(() => setSaved(false), 2000); }}
+          onClick={handleSave}
           className={cn(
             "glass-md rounded-xl px-5 py-2.5 text-[12px] font-bold border transition-all duration-300 flex items-center gap-2",
             saved ? "border-white/30 text-white/80" : "border-[rgba(255,255,255,0.18)] text-white hover:bg-white/10 hover:border-white/30"
@@ -937,147 +917,47 @@ function NotificationsSection() {
           {saved ? <><Check size={13} /> Saved</> : <><Save size={13} /> Save Notifications</>}
         </button>
       </div>
-    </div>
+    </fieldset>
   );
 }
 
 function SecuritySection() {
-  const [sessionTimeout, setSessionTimeout] = useState("1h");
-  const [keyRotation, setKeyRotation] = useState("90d");
-
-  const SESSIONS_MOCK = [
-    { label: "Current session", detail: "Chrome on macOS", time: "Active now", active: true },
-    { label: "VS Code Extension", detail: "Windows 11", time: "2 hours ago", active: false },
-    { label: "API Client", detail: "Linux", time: "Yesterday", active: false },
-  ];
-
-  return (
-    <div className="space-y-5">
-      <div className="glass rounded-2xl border border-[rgba(255,255,255,0.08)] overflow-hidden">
-        <div className="px-6 py-4 border-b border-[rgba(255,255,255,0.06)]">
-          <h3 className="text-[13px] font-semibold text-white">Active Sessions</h3>
-          <p className="text-[11px] text-white/35 mt-0.5">Devices and clients with access to your account</p>
-        </div>
-        <div className="px-6">
-          {SESSIONS_MOCK.map((s) => (
-            <div key={s.label} className="flex items-center justify-between py-4 border-b border-[rgba(255,255,255,0.05)] last:border-0">
-              <div className="flex items-center gap-3">
-                <div className={cn("w-2 h-2 rounded-full shrink-0", s.active ? "bg-green-400/80" : "bg-white/20")} />
-                <div>
-                  <div className="text-[13px] font-medium text-white/80">{s.label}</div>
-                  <div className="text-[11px] text-white/35 mt-0.5">{s.detail} · {s.time}</div>
-                </div>
-              </div>
-              {!s.active && (
-                <button className="text-[11px] text-red-400/60 hover:text-red-400/90 transition-colors font-medium">
-                  Revoke
-                </button>
-              )}
-            </div>
-          ))}
-          <div className="py-4">
-            <button className="text-[12px] font-semibold text-red-400/60 hover:text-red-400/90 border border-transparent hover:border-red-400/20 rounded-xl px-3 py-1.5 transition-all duration-200">
-              Revoke all other sessions
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div className="glass rounded-2xl border border-[rgba(255,255,255,0.08)] overflow-hidden">
-        <div className="px-6 py-4 border-b border-[rgba(255,255,255,0.06)]">
-          <h3 className="text-[13px] font-semibold text-white">Session Timeout</h3>
-          <p className="text-[11px] text-white/35 mt-0.5">Automatically sign out after inactivity</p>
-        </div>
-        <div className="px-6 py-5">
-          <div className="flex gap-2">
-            {(["15m", "1h", "8h", "never"] as const).map((opt) => (
-              <button
-                key={opt}
-                onClick={() => setSessionTimeout(opt)}
-                className={cn(
-                  "flex-1 rounded-xl border py-2.5 text-[12px] font-semibold transition-all duration-200",
-                  sessionTimeout === opt ? "border-white/25 text-white bg-white/8" : "border-white/8 text-white/40 hover:text-white/60 hover:border-white/15"
-                )}
-              >
-                {opt === "15m" ? "15 min" : opt === "1h" ? "1 hr" : opt === "8h" ? "8 hrs" : "Never"}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      <div className="glass rounded-2xl border border-[rgba(255,255,255,0.08)] overflow-hidden">
-        <div className="px-6 py-4 border-b border-[rgba(255,255,255,0.06)]">
-          <h3 className="text-[13px] font-semibold text-white">API Key Rotation</h3>
-          <p className="text-[11px] text-white/35 mt-0.5">Automatically rotate stored provider API keys</p>
-        </div>
-        <div className="px-6 py-5">
-          <div className="flex gap-2">
-            {(["never", "30d", "90d", "180d"] as const).map((opt) => (
-              <button
-                key={opt}
-                onClick={() => setKeyRotation(opt)}
-                className={cn(
-                  "flex-1 rounded-xl border py-2.5 text-[12px] font-semibold transition-all duration-200",
-                  keyRotation === opt ? "border-white/25 text-white bg-white/8" : "border-white/8 text-white/40 hover:text-white/60 hover:border-white/15"
-                )}
-              >
-                {opt === "never" ? "Never" : opt === "30d" ? "30 days" : opt === "90d" ? "90 days" : "180 days"}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      <div className="glass rounded-2xl border border-red-500/20 overflow-hidden">
-        <div className="px-6 py-4 border-b border-red-500/10">
-          <h3 className="text-[13px] font-semibold text-red-400/80">Danger Zone</h3>
-          <p className="text-[11px] text-white/30 mt-0.5">Irreversible actions — proceed with caution</p>
-        </div>
-        <div className="px-6">
-          <div className="flex items-center justify-between py-4 border-b border-[rgba(255,255,255,0.05)]">
-            <div>
-              <div className="text-[13px] font-medium text-white/70">Delete all playground sessions</div>
-              <div className="text-[11px] text-white/30 mt-0.5">Permanently removes all session history and messages</div>
-            </div>
-            <button className="glass rounded-lg p-2 border border-[rgba(255,255,255,0.08)] text-white/30 hover:text-red-400/80 hover:border-red-400/20 transition-all duration-200">
-              <Trash2 size={14} />
-            </button>
-          </div>
-          <div className="flex items-center justify-between py-4">
-            <div>
-              <div className="text-[13px] font-medium text-red-400/70">Delete account</div>
-              <div className="text-[11px] text-white/30 mt-0.5">Permanently delete your account and all associated data</div>
-            </div>
-            <button className="text-[12px] font-semibold text-red-400/60 hover:text-red-400/90 border border-transparent hover:border-red-400/20 rounded-xl px-3 py-1.5 transition-all duration-200">
-              Delete Account
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
+  const {user,logout} = useAuth();
+  const [days,setDays] = useState(0);
+  const [policyError,setPolicyError] = useState("");
+  useEffect(()=>{getKeyLifetime().then(setDays).catch(()=>setPolicyError("Sign in to manage provider key lifetime"));},[user]);
+  const [minutes,setMinutes] = useState("60");
+  const [saved,setSaved] = useState(false);
+  useEffect(() => {setMinutes(localStorage.getItem("idle:"+user?.id) ?? "60");},[user]);
+  return <div className="glass rounded-2xl p-6 space-y-5"><SettingRow label="Browser inactivity timeout" description="Sign out of this browser after the selected period.">
+    <select className="glass p-2 rounded-xl" value={minutes} onChange={e=>{setMinutes(e.target.value);setSaved(false);}}>
+      <option value="15">15 minutes</option><option value="60">1 hour</option><option value="480">8 hours</option><option value="0">Never</option>
+    </select></SettingRow>
+    <SettingRow label="Maximum cloud key age" description="After this period, requests require a replacement key from the provider."><select className="glass p-2" value={days} onChange={e=>{setDays(Number(e.target.value));setSaved(false);}}>{[0,30,90,180].map(n=><option key={n} value={n}>{n?n+" days":"No expiry"}</option>)}</select></SettingRow>
+    {policyError && <p role="alert">{policyError}</p>}<button className="glass px-4 py-2 rounded-xl" onClick={async ()=>{try {await saveKeyLifetime(days);setPolicyError("");}catch{setPolicyError("Could not save security preferences");return;}localStorage.setItem("idle:"+user?.id,minutes);window.dispatchEvent(new Event("llmlab:timeout"));setSaved(true);}}>{saved?"Saved":"Save security preferences"}</button>
+    <button className="block underline" onClick={logout}>Sign out of this browser</button></div>;
 }
 
 export default function SettingsPage() {
+  const { user, loading } = useAuth();
   const [activeSection, setActiveSection] = useState("profile");
 
   const renderSection = () => {
     switch (activeSection) {
       case "profile":
-        return <ProfileSection />;
+        return loading ? <p>Loading account…</p> : user && getToken() !== "mock-token" ? <ProfileSection key={user.id} /> : <p>Sign in to manage your profile.</p>;
       case "appearance":
         return <AppearanceSection />;
       case "playground":
         return <PlaygroundSection />;
       case "observability":
-        return <ObservabilitySection />;
+        return <RuntimeSection storage={false} />;
       case "storage":
-        return <StorageSection />;
+        return <RuntimeSection storage />;
       case "budgets":
         return <BudgetsSection />;
       case "notifications":
-        return <NotificationsSection />;
+        return loading ? <p>Loading account…</p> : user && getToken() !== "mock-token" ? <NotificationsSection key={user.id} /> : <p>Sign in to manage your notifications.</p>;
       case "security":
         return <SecuritySection />;
       default:

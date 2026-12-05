@@ -54,6 +54,7 @@ services:
         condition: service_healthy
     volumes:
       - ./backend:/app
+      - training_data:/tmp/llmlab
 
   # ─── Celery Worker ────────────────────────────────────────────
   celery:
@@ -65,12 +66,15 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql+asyncpg://llmlab:llmlab@db:5432/llmlab
+      DATABASE_URL_SYNC: postgresql://llmlab:llmlab@db:5432/llmlab
+      OLLAMA_BASE_URL: http://ollama:11434
       REDIS_URL: redis://redis:6379/0
     depends_on:
       - redis
       - db
     volumes:
       - ./backend:/app
+      - training_data:/tmp/llmlab
 
   # ─── Next.js Frontend ─────────────────────────────────────────
   frontend:
@@ -119,25 +123,51 @@ services:
         condition: service_healthy
 
   # ─── MinIO (object storage: datasets, GGUFs) ──────────────────
-  minio:
-    image: minio/minio:latest
+  # minio:
+  #   image: minio/minio:latest
+  #   restart: unless-stopped
+  #   command: server /data --console-address ":9001"
+  #   environment:
+  #     MINIO_ROOT_USER: minioadmin
+  #     MINIO_ROOT_PASSWORD: minioadmin
+  #   ports:
+  #     - "9000:9000"
+  #     - "9001:9001"
+  #   volumes:
+  #     - minio_data:/data
+  #   healthcheck:
+  #     test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+  #     interval: 10s
+  #     timeout: 5s
+  #     retries: 5
+
+
+
+  # ─── RustFS (S3-compatible dataset storage) ───────────────
+  rustfs:
+    image: rustfs/rustfs:latest
+    container_name: llmlab-rustfs
     restart: unless-stopped
-    command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
     ports:
       - "9000:9000"
       - "9001:9001"
+    environment:
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY}
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_OBS_LOGGER_LEVEL: "error"
+      RUSTFS_OBS_LOG_DIRECTORY: "/var/log/rustfs/"
     volumes:
-      - minio_data:/data
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      - rustfs_data:/data
+      - rustfs_logs:/var/log/rustfs
+    command: /data
 
 volumes:
+  training_data:
   pgdata:
   ollama_data:
-  minio_data:
+  # minio_data:
+  rustfs_data:
+  rustfs_logs:
